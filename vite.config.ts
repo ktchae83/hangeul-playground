@@ -71,5 +71,6 @@ function koreanTtsPlugin(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: '/hangeul-playground/',
   plugins: [react(), koreanTtsPlugin()],
 });
