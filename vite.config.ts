@@ -1,0 +1,75 @@
+import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import react from '@vitejs/plugin-react';
+import { defineConfig, type Plugin } from 'vite';
+
+function koreanTtsPlugin(): Plugin {
+  const cacheDir = '/tmp/hangeul-tts-cache';
+  fs.mkdirSync(cacheDir, { recursive: true });
+
+  return {
+    name: 'korean-tts-middleware',
+    configureServer(server) {
+      server.middlewares.use('/api/tts', (req, res) => {
+        const url = new URL(req.url || '/', 'http://localhost');
+        const text = (url.searchParams.get('text') || '').trim().slice(0, 60);
+        if (!text) {
+          res.statusCode = 400;
+          res.end('Missing text');
+          return;
+        }
+
+        const hash = createHash('md5').update(text).digest('hex');
+        const wavPath = path.join(cacheDir, `${hash}.wav`);
+
+        const sendWav = () => {
+          fs.readFile(wavPath, (err, data) => {
+            if (err) {
+              res.statusCode = 500;
+              res.end('TTS read error');
+              return;
+            }
+            res.setHeader('Content-Type', 'audio/wav');
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+            res.end(data);
+          });
+        };
+
+        if (fs.existsSync(wavPath)) {
+          sendWav();
+          return;
+        }
+
+        execFile(
+          'say',
+          [
+            '-v',
+            'Yuna',
+            '-r',
+            '155',
+            '--file-format=WAVE',
+            '--data-format=LEI16@22050',
+            '-o',
+            wavPath,
+            text,
+          ],
+          (err) => {
+            if (err) {
+              res.statusCode = 500;
+              res.end('TTS generation failed');
+              return;
+            }
+            sendWav();
+          }
+        );
+      });
+    },
+  };
+}
+
+// https://vite.dev/config/
+export default defineConfig({
+  plugins: [react(), koreanTtsPlugin()],
+});
