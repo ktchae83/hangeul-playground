@@ -11,13 +11,17 @@ const hasWindow = typeof window !== 'undefined';
 const hasSpeech =
   hasWindow && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 
+const isIOS =
+  hasWindow &&
+  (/iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
 let audioCtx: AudioContext | null = null;
 let speechAudioEl: HTMLAudioElement | null = null;
-let speechUnlocked = false;
-let unlockUtterance: SpeechSynthesisUtterance | null = null;
 // Chrome에서 발화 도중 GC로 끊기는 문제를 막기 위해 현재 발화 객체를 모듈 변수에 보관
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let cachedVoices: SpeechSynthesisVoice[] = [];
+let lastSpeechStatus = '';
 
 /* ---------------- 음성 목록 (비동기 로딩 대응) ---------------- */
 
@@ -99,36 +103,13 @@ function unlockWebAudio(): void {
   }
 }
 
-/* ---------------- 음성 합성 잠금 해제 ---------------- */
-
-function unlockSpeech(): void {
-  if (speechUnlocked || !hasSpeech) return;
-  speechUnlocked = true;
-  const synth = window.speechSynthesis;
-  if (synth.speaking || synth.pending) return;
-  // iOS Safari / 크롬: 첫 발화는 반드시 사용자 제스처 안에서 호출되어야
-  // 이후 타이머·useEffect·드래그 중 발화도 허용됨
-  try {
-    const utterance = new SpeechSynthesisUtterance(' ');
-    utterance.volume = 0;
-    utterance.lang = 'ko-KR';
-    unlockUtterance = utterance;
-    activeUtterance = utterance;
-    synth.speak(utterance);
-  } catch {
-    // ignore
-  }
-}
-
 function handleUserGesture(): void {
   setPlaybackAudioSession();
   unlockWebAudio();
-  unlockSpeech();
 }
 
 if (hasWindow) {
-  // 사용자 활성화(user activation)로 인정되는 이벤트만 사용. touchstart / 터치 pointerdown은 iOS에서 인정되지 않음.
-  // capture 단계에서 실행해 버튼 핸들러보다 먼저 오디오를 깨움
+  // capture 단계에서 버튼 핸들러보다 먼저 Web Audio를 깨움
   const gestureOptions: AddEventListenerOptions = { capture: true, passive: true };
   for (const type of ['pointerup', 'touchend', 'click', 'keydown']) {
     window.addEventListener(type, handleUserGesture, gestureOptions);
@@ -234,9 +215,7 @@ function speakWithWebSpeech(text: string, rate = 0.85): void {
   if (!hasSpeech) return;
   const synth = window.speechSynthesis;
 
-  // 잠금 해제용 무음 발화만 대기 중이면 cancel 하지 않음 (iOS에서 cancel 직후 speak 누락 방지)
-  const onlyUnlockQueued = activeUtterance !== null && activeUtterance === unlockUtterance;
-  if ((synth.speaking || synth.pending) && !onlyUnlockQueued) {
+  if (synth.speaking || synth.pending) {
     synth.cancel();
   }
   // 안드로이드 크롬: 백그라운드 복귀 후 paused 상태로 멈추는 버그 대응
@@ -248,15 +227,25 @@ function speakWithWebSpeech(text: string, rate = 0.85): void {
   utterance.lang = 'ko-KR';
   utterance.rate = rate;
   utterance.volume = 1;
-  const koVoice = findKoreanVoice();
-  if (koVoice) {
-    utterance.voice = koVoice;
+
+  // iOS Safari에서는 utterance.voice 지정 시 일부 음성에서 무음/실패가 발생할 수 있어 lang만 지정
+  if (!isIOS) {
+    const koVoice = findKoreanVoice();
+    if (koVoice) {
+      utterance.voice = koVoice;
+    }
   }
-  const clear = () => {
+
+  utterance.onstart = () => {
+    lastSpeechStatus = '한국어 음성 OK';
+  };
+  utterance.onend = () => {
     if (activeUtterance === utterance) activeUtterance = null;
   };
-  utterance.onend = clear;
-  utterance.onerror = clear;
+  utterance.onerror = (ev) => {
+    lastSpeechStatus = `음성 오류(${ev.error || 'unknown'})`;
+    if (activeUtterance === utterance) activeUtterance = null;
+  };
 
   activeUtterance = utterance;
   synth.speak(utterance);
@@ -267,7 +256,7 @@ export function cancelSpeech(): void {
     speechAudioEl.pause();
     speechAudioEl.currentTime = 0;
   }
-  if (hasSpeech) {
+  if (hasSpeech && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) {
     window.speechSynthesis.cancel();
   }
   activeUtterance = null;
@@ -306,6 +295,7 @@ export function speakCombination(
 export function getAudioDiagnostics(): string {
   if (import.meta.env.DEV) return 'Yuna 음성 (개발 서버)';
   if (!hasSpeech) return '음성 미지원 브라우저';
+  if (lastSpeechStatus) return lastSpeechStatus;
   refreshVoices();
   if (cachedVoices.length === 0) return '소리 OK';
   return findKoreanVoice() ? '한국어 음성 OK' : '한국어 음성 없음';
