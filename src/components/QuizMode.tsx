@@ -103,7 +103,7 @@ export const QuizMode: React.FC<QuizModeProps> = ({
       setSolved(true);
       setScore((s) => s + 1);
       playCelebration();
-      confetti({ particleCount: 65, spread: 70, origin: { y: 0.6 } });
+      confetti({ particleCount: 65, spread: 70, origin: { y: 0.6 }, disableForReducedMotion: true });
       cancelSpeech();
       speakKorean(`맞았어! ${opt.syllable}!`, 0.9);
       setTimeout(() => {

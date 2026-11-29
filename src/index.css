@@ -1,10 +1,16 @@
 :root {
-  font-family: 'Jua', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: 'Jua', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Malgun Gothic', sans-serif;
   line-height: 1.4;
   font-weight: 400;
   color: #1e293b;
   background-color: #fffdf5;
+  /* 삼성 인터넷/크롬 강제 다크모드가 색칠 색상을 반전시키지 않도록 */
+  color-scheme: only light;
   -webkit-font-smoothing: antialiased;
+  /* iOS 가로 회전 시 글자 자동 확대 방지 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 * {
@@ -17,8 +23,11 @@ body {
   margin: 0;
   padding: 0;
   width: 100%;
+  min-height: 100vh;
   min-height: 100dvh;
   overflow-x: hidden;
+  /* 아이가 실수로 당겨서 새로고침(pull-to-refresh)하는 것 방지 */
+  overscroll-behavior-y: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-touch-callout: none;
@@ -28,7 +37,13 @@ body {
 
 button {
   font-family: inherit;
+  color: inherit;
   cursor: pointer;
   border: none;
   background: none;
+  margin: 0;
+  padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  touch-action: manipulation;
 }

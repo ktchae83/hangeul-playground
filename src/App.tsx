@@ -105,10 +105,11 @@ export function App() {
           </button>
         </nav>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+        <div className="top-actions">
           <button
             type="button"
-            className="parent-toggle"
+            className="parent-toggle sound-test-btn"
+            aria-label="소리 테스트"
             onClick={() => {
               playHtmlAudioChime();
               playPop(660);

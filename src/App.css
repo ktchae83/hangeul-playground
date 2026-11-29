@@ -1,7 +1,10 @@
 .app-shell {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 14px 20px 20px;
+  /* 아이폰 노치·홈 인디케이터(safe area) 영역 피하기 */
+  padding: max(14px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  min-height: 100vh;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
@@ -81,13 +84,25 @@
   color: #92400e;
 }
 
+.top-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 /* 메인 놀이터 3단 그리드 (아이패드 가로 최적화) */
 .playground-grid {
   flex: 1;
   display: grid;
-  grid-template-columns: 270px 1fr 124px;
+  grid-template-columns: 270px minmax(0, 1fr) 124px;
   gap: 16px;
   align-items: stretch;
+}
+
+.picker-panel,
+.stage-panel,
+.palette-panel {
+  min-width: 0;
 }
 
 /* 왼쪽 자음/모음 패널 */
@@ -359,21 +374,23 @@
 .canvas-wrapper {
   width: 100%;
   max-width: 440px;
-  aspect-ratio: 1;
   border-radius: 24px;
   background: #fafafa;
   border: 2px dashed #cbd5e1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: hidden;
+  line-height: 0;
 }
 
+/* 캔버스 고유 비율(정사각형)로 높이 결정 → aspect-ratio 미지원 구형 사파리에서도 안전 */
 .drawing-canvas {
+  display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
   touch-action: none;
   cursor: crosshair;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 
 .progress-track {
@@ -556,7 +573,7 @@
 }
 
 .quiz-char {
-  font-size: 86px;
+  font-size: clamp(40px, 13vw, 86px);
   line-height: 1;
   color: #0f172a;
 }
@@ -566,14 +583,37 @@
   color: #64748b;
 }
 
-/* 세로 화면 / 작은 태블릿 대응 */
-@media (max-width: 960px) {
-  .playground-grid {
-    grid-template-columns: 1fr;
+/* aspect-ratio 미지원(iOS 14 이하) 대비 최소 높이 */
+@supports not (aspect-ratio: 1 / 1) {
+  .letter-tile {
+    min-height: 46px;
   }
 
-  .tile-grid {
-    grid-template-columns: repeat(7, 1fr);
+  .quiz-card {
+    min-height: 140px;
+  }
+}
+
+/* 데스크톱·아이패드 가로: 화면 높이에 맞춰 캔버스 크기 조절 (스크롤 없이 한 화면) */
+@media (min-width: 961px) {
+  .canvas-wrapper,
+  .progress-track {
+    max-width: min(440px, max(300px, calc(100vh - 350px)));
+    max-width: min(440px, max(300px, calc(100dvh - 350px)));
+  }
+}
+
+/* 아이패드 세로 / 작은 태블릿 / 휴대폰 가로: 2단 (자모 | 캔버스) + 아래 팔레트 */
+@media (max-width: 960px) {
+  .playground-grid {
+    grid-template-columns: 240px minmax(0, 1fr);
+    gap: 14px;
+    /* 남는 세로 공간을 행에 늘려 배분하지 않도록 (팔레트 패널 과도한 높이 방지) */
+    align-content: start;
+  }
+
+  .palette-panel {
+    grid-column: 1 / -1;
   }
 
   .crayon-list {
@@ -588,17 +628,263 @@
   }
 }
 
+/* 휴대폰 세로 (아이폰·갤럭시) */
 @media (max-width: 600px) {
+  .app-shell {
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+      max(14px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    gap: 10px;
+  }
+
+  .top-bar {
+    padding: 8px 10px;
+    gap: 8px;
+    border-radius: 18px;
+  }
+
+  .brand {
+    gap: 6px;
+  }
+
+  .brand-emoji {
+    font-size: 22px;
+  }
+
+  .brand h1 {
+    font-size: 18px;
+  }
+
+  .mode-tabs {
+    order: 3;
+    width: 100%;
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .mode-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px 4px;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  .mode-tab svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+  }
+
+  .top-actions {
+    gap: 6px;
+  }
+
+  .parent-toggle {
+    padding: 6px 9px;
+    font-size: 13px;
+    border-radius: 12px;
+  }
+
+  .sound-test-btn span {
+    display: none;
+  }
+
+  .playground-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .picker-panel {
+    padding: 10px;
+    gap: 10px;
+    border-radius: 20px;
+  }
+
+  .picker-title {
+    font-size: 15px;
+    margin-bottom: 6px;
+  }
+
   .tile-grid {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .letter-tile {
+    font-size: 20px;
+    border-radius: 12px;
+  }
+
+  .combine-stage {
+    padding: 10px;
+    border-radius: 20px;
+  }
+
+  .combine-blocks {
+    gap: 6px;
+  }
+
+  .block-chip {
+    min-width: 50px;
+    height: 52px;
+    padding: 2px 8px;
+    border-radius: 14px;
+  }
+
+  .chip-char {
+    font-size: 22px;
+  }
+
+  .chip-sound {
+    font-size: 11px;
+  }
+
+  .combine-operator {
+    font-size: 18px;
+  }
+
+  .result-pill {
+    min-width: 70px;
+    height: 56px;
+    padding: 0 12px;
+    border-radius: 16px;
+    gap: 6px;
+  }
+
+  .result-char {
+    font-size: 30px;
+  }
+
+  .result-badge {
+    width: 24px;
+    height: 24px;
+  }
+
+  .placement-hint {
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .coloring-panel {
+    padding: 10px;
+    border-radius: 20px;
+    gap: 10px;
+  }
+
+  .step-banner {
+    font-size: 14px;
+    padding: 6px 12px;
+  }
+
+  .icon-btn {
+    padding: 7px 10px;
+    font-size: 14px;
+    border-radius: 12px;
+  }
+
+  .canvas-wrapper {
+    border-radius: 18px;
+  }
+
+  .palette-panel {
+    padding: 10px;
+    border-radius: 20px;
+  }
+
+  .crayon-list {
+    gap: 6px;
+  }
+
+  .crayon-btn {
+    flex: 1 1 calc(25% - 6px);
+    min-width: 0;
+    padding: 8px 4px;
+    font-size: 14px;
+    border-radius: 12px;
+  }
+
+  .crayon-btn.is-selected {
+    transform: scale(1.04);
+  }
+
+  .quiz-main {
+    align-items: flex-start;
+  }
+
+  .quiz-container {
+    padding: 16px;
+    gap: 16px;
+    border-radius: 22px;
+  }
+
+  .quiz-header {
+    justify-content: center;
+  }
+
+  .quiz-score {
+    font-size: 16px;
+    padding: 6px 12px;
+  }
+
+  .quiz-replay-btn {
+    font-size: 16px;
+    padding: 10px 16px;
+    gap: 6px;
+  }
+
+  .quiz-prompt {
+    font-size: 17px;
+    text-align: center;
   }
 
   .quiz-options {
-    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .quiz-card {
+    border-radius: 18px;
+    gap: 4px;
+    box-shadow: 0 4px 0 #cbd5e1;
+  }
+
+  .quiz-hint {
+    font-size: 12px;
+  }
+}
+
+/* 휴대폰 가로처럼 높이가 낮은 화면 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .app-shell {
+    gap: 8px;
+  }
+
+  .top-bar {
+    padding: 6px 12px;
+  }
+
+  .canvas-wrapper,
+  .progress-track {
+    max-width: max(220px, calc(100vh - 110px));
+    max-width: max(220px, calc(100dvh - 110px));
+  }
+
+  .placement-hint {
+    display: none;
+  }
+
+  .quiz-container {
+    padding: 14px;
+    gap: 12px;
   }
 
   .quiz-card {
     aspect-ratio: auto;
-    padding: 20px;
+    padding: 12px 6px;
+  }
+
+  .quiz-char {
+    font-size: 54px;
   }
 }

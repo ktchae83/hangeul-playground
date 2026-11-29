@@ -73,4 +73,8 @@ function koreanTtsPlugin(): Plugin {
 export default defineConfig({
   base: '/hangeul-playground/',
   plugins: [react(), koreanTtsPlugin()],
+  build: {
+    // 아이들이 자주 쓰는 구형 아이패드(iPadOS 14~16)·구형 갤럭시 브라우저까지 문법 호환
+    target: ['es2020', 'chrome87', 'edge88', 'firefox78', 'safari14'],
+  },
 });
