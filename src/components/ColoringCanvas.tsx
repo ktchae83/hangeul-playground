@@ -1,87 +1,65 @@
-import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
 import confetti from 'canvas-confetti';
-import { Eraser, Volume2, RotateCcw, CheckCircle2 } from 'lucide-react';
-import type { BrushColor, ConsonantItem, VowelItem } from '../data/hangeul';
-import { playCelebration, playSparkle, speakKorean } from '../utils/sound';
-
-export type ColoringMode = 'two-step' | 'free';
-type StepPhase = 'consonant' | 'vowel' | 'done';
-type MaskKey = 'full' | 'consonant' | 'vowel';
+import { Eraser, RotateCcw, Star } from 'lucide-react';
+import type { BrushColor, VowelPlacement } from '../data/hangeul';
+import { playCelebration, playPop, speakKorean } from '../utils/sound';
 
 interface ColoringCanvasProps {
-  consonant: ConsonantItem;
-  vowel: VowelItem;
+  vowelPlacement: VowelPlacement;
   syllable: string;
-  mode: ColoringMode;
   activeBrush: BrushColor;
-  onStepComplete?: (syllable: string) => void;
+  onComplete?: (syllable: string) => void;
+  onReset?: () => void;
+}
+
+interface CanvasBuffers {
+  paint: HTMLCanvasElement;
+  temp: HTMLCanvasElement;
+  fullMask: HTMLCanvasElement;
+  consonantTint: HTMLCanvasElement;
+  vowelTint: HTMLCanvasElement;
+  fullMaskPixels: Uint8ClampedArray | null;
 }
 
 const CANVAS_SIZE = 440;
 const FONT_STACK = "'Jua', 'Noto Sans KR', sans-serif";
-const GLYPH_FONT = `900 ${Math.round(CANVAS_SIZE * 0.72)}px ${FONT_STACK}`;
-// 레티나/고해상도 화면 선명도 확보 (메모리·성능을 위해 최대 2배)
+const GLYPH_FONT = `900 ${Math.round(CANVAS_SIZE * 0.74)}px ${FONT_STACK}`;
 const MAX_PIXEL_RATIO = 2;
+const COMPLETE_THRESHOLD = 70;
 
 function getPixelRatio(): number {
   if (typeof window === 'undefined') return 1;
   return Math.max(1, Math.min(MAX_PIXEL_RATIO, window.devicePixelRatio || 1));
 }
 
-export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
-  consonant,
-  vowel,
-  syllable,
-  mode,
-  activeBrush,
-  onStepComplete,
-}) => {
-  const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const paintCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const tempCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const consonantMaskRef = useRef<HTMLCanvasElement | null>(null);
-  const vowelMaskRef = useRef<HTMLCanvasElement | null>(null);
-  const maskDataRef = useRef<Record<MaskKey, Uint8ClampedArray | null>>({
-    full: null,
-    consonant: null,
-    vowel: null,
-  });
+function createCanvas(size: number, willReadFrequently = false): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  if (willReadFrequently) {
+    canvas.getContext('2d', { willReadFrequently: true });
+  }
+  return canvas;
+}
 
-  const [pixelRatio] = useState(getPixelRatio);
-  const [phase, setPhase] = useState<StepPhase>('consonant');
-  const [progress, setProgress] = useState<number>(0);
-  const [clearVersion, setClearVersion] = useState<number>(0);
+function createGlyphMasks(syllable: string, vowelPlacement: VowelPlacement): {
+  fullMask: HTMLCanvasElement;
+  consonantTint: HTMLCanvasElement;
+  vowelTint: HTMLCanvasElement;
+  fullMaskPixels: Uint8ClampedArray | null;
+} {
+  const size = CANVAS_SIZE;
+  const fullMask = createCanvas(size, true);
+  const fullCtx = fullMask.getContext('2d', { willReadFrequently: true });
 
-  const isDrawingRef = useRef(false);
-  const activePointerIdRef = useRef<number | null>(null);
-  const activePointerTypeRef = useRef<string | null>(null);
-  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
-  const rainbowHueRef = useRef(0);
-  const strokeCountRef = useRef(0);
-  const phaseRef = useRef<StepPhase>('consonant');
-  const modeRef = useRef<ColoringMode>(mode);
-  const renderRafRef = useRef<number | null>(null);
+  const consonantTint = createCanvas(size);
+  const vowelTint = createCanvas(size);
+  const cCtx = consonantTint.getContext('2d');
+  const vCtx = vowelTint.getContext('2d');
 
-  useLayoutEffect(() => {
-    modeRef.current = mode;
-  }, [mode]);
+  let fullMaskPixels: Uint8ClampedArray | null = null;
 
-  const buildMasks = useCallback(() => {
-    const size = CANVAS_SIZE;
-    const ensureCanvas = (ref: React.MutableRefObject<HTMLCanvasElement | null>) => {
-      if (!ref.current) {
-        ref.current = document.createElement('canvas');
-      }
-      ref.current.width = size;
-      ref.current.height = size;
-      return ref.current;
-    };
-
-    const fullMask = ensureCanvas(maskCanvasRef);
-    const fullCtx = fullMask.getContext('2d');
-    if (!fullCtx) return;
-
+  if (fullCtx) {
     fullCtx.clearRect(0, 0, size, size);
     fullCtx.fillStyle = '#000000';
     fullCtx.font = GLYPH_FONT;
@@ -89,23 +67,22 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
     fullCtx.textBaseline = 'middle';
     fullCtx.fillText(syllable, size / 2, size / 2 + size * 0.03);
 
-    // 자음/모음 영역 분리 마스크 생성
-    const cMask = ensureCanvas(consonantMaskRef);
-    const vMask = ensureCanvas(vowelMaskRef);
-    const cCtx = cMask.getContext('2d');
-    const vCtx = vMask.getContext('2d');
-    if (!cCtx || !vCtx) return;
+    try {
+      fullMaskPixels = fullCtx.getImageData(0, 0, size, size).data;
+    } catch {
+      fullMaskPixels = null;
+    }
+  }
 
-    cCtx.clearRect(0, 0, size, size);
-    vCtx.clearRect(0, 0, size, size);
-
+  if (cCtx && vCtx) {
+    // 자음/모음 영역 분리 후 각각 파랑/주황 틴트 입히기 (밑바탕 시각 구분 전용)
     cCtx.drawImage(fullMask, 0, 0);
     vCtx.drawImage(fullMask, 0, 0);
 
     cCtx.globalCompositeOperation = 'destination-in';
     vCtx.globalCompositeOperation = 'destination-in';
 
-    if (vowel.placement === 'right') {
+    if (vowelPlacement === 'right') {
       const splitX = Math.round(size * 0.52);
       cCtx.fillStyle = '#000';
       cCtx.fillRect(0, 0, splitX, size);
@@ -119,31 +96,49 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
       vCtx.fillRect(0, splitY, size, size - splitY);
     }
 
-    cCtx.globalCompositeOperation = 'source-over';
-    vCtx.globalCompositeOperation = 'source-over';
+    cCtx.globalCompositeOperation = 'source-in';
+    cCtx.fillStyle = '#3B82F6';
+    cCtx.fillRect(0, 0, size, size);
 
-    // 진행률 계산용 마스크 픽셀은 글자가 바뀔 때 한 번만 읽어 캐시 (저사양 기기 부담 감소)
-    const readPixels = (ctx: CanvasRenderingContext2D) => {
-      try {
-        return ctx.getImageData(0, 0, size, size).data;
-      } catch {
-        return null;
-      }
-    };
-    maskDataRef.current = {
-      full: readPixels(fullCtx),
-      consonant: readPixels(cCtx),
-      vowel: readPixels(vCtx),
-    };
-  }, [syllable, vowel.placement]);
+    vCtx.globalCompositeOperation = 'source-in';
+    vCtx.fillStyle = '#F97316';
+    vCtx.fillRect(0, 0, size, size);
+  }
+
+  return { fullMask, consonantTint, vowelTint, fullMaskPixels };
+}
+
+interface SurfaceProps extends ColoringCanvasProps {
+  onClear: () => void;
+}
+
+const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
+  vowelPlacement,
+  syllable,
+  activeBrush,
+  onComplete,
+  onClear,
+}) => {
+  const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const buffersRef = useRef<CanvasBuffers | null>(null);
+
+  const [pixelRatio] = useState(getPixelRatio);
+  const [progress, setProgress] = useState<number>(0);
+  const [isDone, setIsDone] = useState<boolean>(false);
+
+  const isDoneRef = useRef(false);
+  const isDrawingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+  const activePointerTypeRef = useRef<string | null>(null);
+  const lastPointRef = useRef<{ x: number; y: number } | null>(null);
+  const rainbowHueRef = useRef(0);
+  const strokeCountRef = useRef(0);
+  const renderRafRef = useRef<number | null>(null);
 
   const renderDisplay = useCallback(() => {
     const display = displayCanvasRef.current;
-    const paint = paintCanvasRef.current;
-    const fullMask = maskCanvasRef.current;
-    const cMask = consonantMaskRef.current;
-    const vMask = vowelMaskRef.current;
-    if (!display || !paint || !fullMask) return;
+    const buffers = buffersRef.current;
+    if (!display || !buffers) return;
 
     const ctx = display.getContext('2d');
     if (!ctx) return;
@@ -153,48 +148,28 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
     ctx.imageSmoothingEnabled = true;
     ctx.clearRect(0, 0, size, size);
 
-    // 1. 글자 바탕 (부드러운 도화지 회색)
+    // 1. 글자 바탕 (자음=은은한 파랑, 모음=은은한 주황)
     ctx.save();
-    ctx.globalAlpha = 0.14;
-    ctx.drawImage(fullMask, 0, 0, size, size);
+    ctx.globalAlpha = 0.2;
+    ctx.drawImage(buffers.consonantTint, 0, 0, size, size);
+    ctx.drawImage(buffers.vowelTint, 0, 0, size, size);
     ctx.restore();
 
-    // 2. 2단계 모드일 때 현재 칠할 영역 하이라이트 틴트
-    if (modeRef.current === 'two-step' && phaseRef.current !== 'done') {
-      const targetMask = phaseRef.current === 'consonant' ? cMask : vMask;
-      if (targetMask) {
-        ctx.save();
-        ctx.globalAlpha = 0.18;
-        ctx.drawImage(targetMask, 0, 0, size, size);
-        ctx.globalCompositeOperation = 'source-atop';
-        ctx.fillStyle = phaseRef.current === 'consonant' ? '#3B82F6' : '#F97316';
-        ctx.fillRect(0, 0, size, size);
-        ctx.restore();
-      }
-    }
+    // 2. 아이가 칠한 크레파스 레이어
+    ctx.drawImage(buffers.paint, 0, 0, size, size);
 
-    // 3. 아이가 칠한 크레파스 레이어
-    ctx.drawImage(paint, 0, 0, size, size);
-
-    // 4. 글자 외곽선 가이드
+    // 3. 글자 외곽선 가이드
     ctx.save();
     ctx.font = GLYPH_FONT;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle =
-      phaseRef.current === 'done'
-        ? '#22C55E'
-        : modeRef.current === 'two-step'
-        ? phaseRef.current === 'consonant'
-          ? '#60A5FA'
-          : '#FB923C'
-        : '#CBD5E1';
+    ctx.lineWidth = isDoneRef.current ? 5 : 4;
+    ctx.strokeStyle = isDoneRef.current ? '#22C55E' : '#CBD5E1';
     ctx.strokeText(syllable, size / 2, size / 2 + size * 0.03);
     ctx.restore();
   }, [syllable, pixelRatio]);
 
-  // 고주사율(120Hz) 화면·애플펜슬(240Hz)에서도 프레임당 한 번만 그리도록 묶음 처리
+  // 고주사율(120Hz)·애플펜슬(240Hz) 환경에서도 프레임당 한 번만 합성
   const scheduleRender = useCallback(() => {
     if (renderRafRef.current !== null) return;
     renderRafRef.current = window.requestAnimationFrame(() => {
@@ -203,62 +178,51 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
     });
   }, [renderDisplay]);
 
+  // 마운트 시 오프스크린 버퍼 생성 및 첫 렌더링 (글자·초기화마다 key로 새로 마운트됨)
   useEffect(() => {
+    const masks = createGlyphMasks(syllable, vowelPlacement);
+    buffersRef.current = {
+      paint: createCanvas(CANVAS_SIZE, true),
+      temp: createCanvas(CANVAS_SIZE),
+      ...masks,
+    };
+    renderDisplay();
+
+    // 웹폰트(Jua) 로딩이 늦는 모바일 환경 대응: 폰트 준비 후 마스크만 갱신
+    let cancelled = false;
+    if (typeof document !== 'undefined' && document.fonts?.load) {
+      document.fonts
+        .load(GLYPH_FONT, syllable)
+        .then(() => {
+          if (cancelled || !buffersRef.current) return;
+          const refreshed = createGlyphMasks(syllable, vowelPlacement);
+          buffersRef.current = {
+            ...buffersRef.current,
+            ...refreshed,
+          };
+          renderDisplay();
+        })
+        .catch(() => {});
+    }
+
     return () => {
+      cancelled = true;
       if (renderRafRef.current !== null) {
         window.cancelAnimationFrame(renderRafRef.current);
         renderRafRef.current = null;
       }
     };
-  }, []);
+  }, [syllable, vowelPlacement, renderDisplay]);
 
-  // 글자 또는 모드 변경 시 캔버스 초기화
-  useEffect(() => {
-    let paint = paintCanvasRef.current;
-    if (!paint) {
-      paint = document.createElement('canvas');
-      // 진행률 계산 시 getImageData를 자주 호출하므로 최초 getContext에서 플래그 지정
-      paint.getContext('2d', { willReadFrequently: true });
-      paintCanvasRef.current = paint;
-    }
-    paint.width = CANVAS_SIZE;
-    paint.height = CANVAS_SIZE;
-    const pCtx = paint.getContext('2d');
-    pCtx?.clearRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+  const computeCoverage = useCallback((): number => {
+    const buffers = buffersRef.current;
+    if (!buffers || !buffers.fullMaskPixels) return 0;
 
-    buildMasks();
-    setPhase('consonant');
-    phaseRef.current = 'consonant';
-    setProgress(0);
-    renderDisplay();
-  }, [syllable, mode, clearVersion, buildMasks, renderDisplay]);
-
-  // 웹폰트(Jua) 로딩이 늦는 모바일 환경: 폰트 로드 후 마스크/외곽선을 다시 그려 모양 불일치 방지
-  useEffect(() => {
-    if (typeof document === 'undefined' || !document.fonts || !document.fonts.load) return;
-    let cancelled = false;
-    document.fonts
-      .load(GLYPH_FONT, syllable)
-      .then(() => {
-        if (cancelled) return;
-        buildMasks();
-        renderDisplay();
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [syllable, buildMasks, renderDisplay]);
-
-  const computeCoverage = useCallback((key: MaskKey): number => {
-    const paint = paintCanvasRef.current;
-    const mData = maskDataRef.current[key];
-    if (!paint || !mData) return 0;
-
-    const pCtx = paint.getContext('2d', { willReadFrequently: true });
+    const pCtx = buffers.paint.getContext('2d', { willReadFrequently: true });
     if (!pCtx) return 0;
 
-    const step = 4; // 빠른 샘플링 (4px 간격)
+    const step = 4;
+    const mData = buffers.fullMaskPixels;
     const pData = pCtx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
 
     let maskPixels = 0;
@@ -280,85 +244,46 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
     return Math.min(100, Math.round((paintedPixels / maskPixels) * 100));
   }, []);
 
-  const triggerConfetti = () => {
-    confetti({
-      particleCount: 70,
-      spread: 75,
-      origin: { y: 0.6 },
-      disableForReducedMotion: true,
-    });
-  };
-
   const evaluateProgress = useCallback(() => {
-    if (phaseRef.current === 'done') return;
+    if (isDoneRef.current) return;
 
-    if (modeRef.current === 'free') {
-      const pct = computeCoverage('full');
-      setProgress(pct);
-      if (pct >= 75) {
-        setPhase('done');
-        phaseRef.current = 'done';
-        playCelebration();
-        triggerConfetti();
-        speakKorean(syllable, 0.85);
-        onStepComplete?.(syllable);
-        scheduleRender();
-      }
-      return;
-    }
+    const rawPct = computeCoverage();
+    const displayPct = Math.min(100, Math.round((rawPct / COMPLETE_THRESHOLD) * 100));
+    setProgress(displayPct);
 
-    // 2단계 모드
-    if (phaseRef.current === 'consonant') {
-      const pct = computeCoverage('consonant');
-      setProgress(Math.round(pct * 0.5));
-      if (pct >= 68) {
-        setPhase('vowel');
-        phaseRef.current = 'vowel';
-        setProgress(50);
-        playSparkle();
-        speakKorean(consonant.phonetic, 0.85);
-        scheduleRender();
-      }
-    } else if (phaseRef.current === 'vowel') {
-      const pct = computeCoverage('vowel');
-      setProgress(50 + Math.round(pct * 0.5));
-      if (pct >= 68) {
-        setPhase('done');
-        phaseRef.current = 'done';
-        setProgress(100);
-        playCelebration();
-        triggerConfetti();
-        speakKorean(syllable, 0.82);
-        onStepComplete?.(syllable);
-        scheduleRender();
-      }
+    if (rawPct >= COMPLETE_THRESHOLD) {
+      isDoneRef.current = true;
+      setIsDone(true);
+      setProgress(100);
+      playCelebration();
+      confetti({
+        particleCount: 75,
+        spread: 78,
+        origin: { y: 0.58 },
+        disableForReducedMotion: true,
+      });
+      speakKorean(syllable, 0.84);
+      onComplete?.(syllable);
+      scheduleRender();
     }
-  }, [computeCoverage, consonant.phonetic, onStepComplete, scheduleRender, syllable]);
+  }, [computeCoverage, onComplete, scheduleRender, syllable]);
 
   const drawCrayonSegment = (
     from: { x: number; y: number },
     to: { x: number; y: number },
     pressure: number
   ) => {
-    const paint = paintCanvasRef.current;
-    if (!paint) return;
-    const pCtx = paint.getContext('2d');
-    if (!pCtx) return;
-
-    const activeMask =
-      modeRef.current === 'free' || phaseRef.current === 'done'
-        ? maskCanvasRef.current
-        : phaseRef.current === 'consonant'
-        ? consonantMaskRef.current
-        : vowelMaskRef.current;
-
-    if (!activeMask) return;
+    const buffers = buffersRef.current;
+    if (!buffers) return;
+    const pCtx = buffers.paint.getContext('2d');
+    const tCtx = buffers.temp.getContext('2d');
+    if (!pCtx || !tCtx) return;
 
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
     const steps = Math.max(1, Math.ceil(dist / 4));
-    const baseRadius = 18 + Math.min(1, Math.max(0.2, pressure)) * 12;
+    // 어린아이 손가락 터치에서도 시원하게 채워지도록 넉넉한 브러시 크기
+    const baseRadius = 22 + Math.min(1, Math.max(0.2, pressure)) * 12;
 
-    // 이번 선분이 닿는 영역만 처리 (전체 캔버스 합성 대비 저사양 안드로이드에서 훨씬 가벼움)
     const pad = baseRadius + 4;
     const minX = Math.max(0, Math.floor(Math.min(from.x, to.x) - pad));
     const minY = Math.max(0, Math.floor(Math.min(from.y, to.y) - pad));
@@ -367,16 +292,6 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
     const w = maxX - minX;
     const h = maxY - minY;
     if (w <= 0 || h <= 0) return;
-
-    let temp = tempCanvasRef.current;
-    if (!temp) {
-      temp = document.createElement('canvas');
-      temp.width = CANVAS_SIZE;
-      temp.height = CANVAS_SIZE;
-      tempCanvasRef.current = temp;
-    }
-    const tCtx = temp.getContext('2d');
-    if (!tCtx) return;
 
     tCtx.save();
     tCtx.globalCompositeOperation = 'source-over';
@@ -394,8 +309,7 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
       }
 
       tCtx.fillStyle = color;
-      // 크레파스 질감을 위한 부드러운 원 + 미세 입자
-      tCtx.globalAlpha = 0.85;
+      tCtx.globalAlpha = 0.88;
       tCtx.beginPath();
       tCtx.arc(cx, cy, baseRadius, 0, Math.PI * 2);
       tCtx.fill();
@@ -410,13 +324,13 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
       }
     }
 
-    // 현재 허용된 마스크 영역으로만 클리핑
+    // 글자 밖으로 삐져나가지 않게 전체 글자 마스크로 클리핑
     tCtx.globalCompositeOperation = 'destination-in';
     tCtx.globalAlpha = 1;
-    tCtx.drawImage(activeMask, minX, minY, w, h, minX, minY, w, h);
+    tCtx.drawImage(buffers.fullMask, minX, minY, w, h, minX, minY, w, h);
     tCtx.restore();
 
-    pCtx.drawImage(temp, minX, minY, w, h, minX, minY, w, h);
+    pCtx.drawImage(buffers.temp, minX, minY, w, h, minX, minY, w, h);
   };
 
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -431,11 +345,9 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    // 팜 리젝션: 애플펜슬로 그리는 중 손바닥(touch) 입력 무시
     if (isDrawingRef.current && activePointerTypeRef.current === 'pen' && e.pointerType !== 'pen') {
       return;
     }
-    // 마우스는 왼쪽 버튼만
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
     try {
@@ -476,49 +388,8 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
     evaluateProgress();
   };
 
-  const handleClear = () => {
-    setClearVersion((v) => v + 1);
-  };
-
-  const stepLabel =
-    phase === 'done'
-      ? `짜잔! "${syllable}" 완성!`
-      : mode === 'free'
-      ? `자유롭게 "${syllable}"을 색칠해 보세요!`
-      : phase === 'consonant'
-      ? `1단계: 파란 자음 '${consonant.char}' (${consonant.phonetic}) 색칠하기`
-      : `2단계: 주황 모음 '${vowel.char}' (${vowel.phonetic}) 색칠하기`;
-
   return (
-    <div className="coloring-panel">
-      <div className="canvas-header">
-        <div className={`step-banner phase-${phase}`}>
-          {phase === 'done' && <CheckCircle2 size={22} />}
-          <span>{stepLabel}</span>
-        </div>
-
-        <div className="canvas-actions">
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={() => speakKorean(syllable, 0.85)}
-            title="소리 듣기"
-          >
-            <Volume2 size={22} />
-            <span>소리</span>
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={handleClear}
-            title="다시 칠하기"
-          >
-            {phase === 'done' ? <RotateCcw size={22} /> : <Eraser size={22} />}
-            <span>{phase === 'done' ? '다시' : '지우기'}</span>
-          </button>
-        </div>
-      </div>
-
+    <div className={`coloring-panel ${isDone ? 'is-done' : ''}`}>
       <div className="canvas-wrapper">
         <canvas
           ref={displayCanvasRef}
@@ -532,11 +403,48 @@ export const ColoringCanvas: React.FC<ColoringCanvasProps> = ({
           onLostPointerCapture={handlePointerUp}
           onContextMenu={(e) => e.preventDefault()}
         />
+
+        <button
+          type="button"
+          className={`canvas-clear-btn ${isDone ? 'is-done' : ''}`}
+          onClick={() => {
+            playPop(460);
+            onClear();
+          }}
+          aria-label={isDone ? '다시 칠하기' : '지우기'}
+          title={isDone ? '다시 칠하기' : '지우기'}
+        >
+          {isDone ? <RotateCcw size={24} /> : <Eraser size={24} />}
+        </button>
       </div>
 
-      <div className="progress-track" aria-label="색칠 진행률">
-        <div className="progress-fill" style={{ width: `${progress}%` }} />
+      <div className="progress-row" aria-label="색칠 진행률">
+        <div className="progress-track">
+          <div className="progress-fill" style={{ width: `${progress}%` }} />
+        </div>
+        <span className={`progress-star ${isDone ? 'is-lit' : ''}`} aria-hidden="true">
+          <Star
+            size={26}
+            fill={isDone ? '#FFCA3A' : '#E2E8F0'}
+            color={isDone ? '#F59E0B' : '#CBD5E1'}
+          />
+        </span>
       </div>
     </div>
+  );
+};
+
+export const ColoringCanvas: React.FC<ColoringCanvasProps> = (props) => {
+  const [clearVersion, setClearVersion] = useState(0);
+
+  return (
+    <ColoringCanvasSurface
+      key={`${props.syllable}-${clearVersion}`}
+      {...props}
+      onClear={() => {
+        setClearVersion((v) => v + 1);
+        props.onReset?.();
+      }}
+    />
   );
 };

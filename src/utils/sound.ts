@@ -185,27 +185,12 @@ export function playMagnetSnap(): void {
   ]);
 }
 
-export function playSparkle(): void {
-  playNotes([
-    { freq: 587.33, delay: 0, duration: 0.16, volume: 0.3 },
-    { freq: 783.99, delay: 0.07, duration: 0.18, volume: 0.3 },
-    { freq: 1046.5, delay: 0.14, duration: 0.24, volume: 0.34 },
-  ]);
-}
-
 export function playCelebration(): void {
   playNotes([
     { freq: 523.25, delay: 0, duration: 0.18, volume: 0.32 },
     { freq: 659.25, delay: 0.09, duration: 0.18, volume: 0.32 },
     { freq: 783.99, delay: 0.18, duration: 0.18, volume: 0.32 },
     { freq: 1046.5, delay: 0.27, duration: 0.34, volume: 0.38 },
-  ]);
-}
-
-export function playGentleTryAgain(): void {
-  playNotes([
-    { freq: 340, delay: 0, duration: 0.1, volume: 0.28 },
-    { freq: 280, delay: 0.08, duration: 0.14, volume: 0.26 },
   ]);
 }
 
