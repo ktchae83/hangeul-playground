@@ -109,9 +109,9 @@ function handleUserGesture(): void {
 }
 
 if (hasWindow) {
-  // capture 단계에서 버튼 핸들러보다 먼저 Web Audio를 깨움
+  // capture 단계에서 버튼 핸들러보다 먼저 Web Audio를 깨움 (pointerdown 즉시 반응 대응 포함)
   const gestureOptions: AddEventListenerOptions = { capture: true, passive: true };
-  for (const type of ['pointerup', 'touchend', 'click', 'keydown']) {
+  for (const type of ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'click', 'keydown']) {
     window.addEventListener(type, handleUserGesture, gestureOptions);
   }
 

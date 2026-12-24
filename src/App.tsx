@@ -46,6 +46,22 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const popTimerRef = useRef<number | null>(null);
+  const lastPointerDownRef = useRef(0);
+
+  // 짧게 톡 누르고 떼거나 손가락이 미세하게 움직여도 즉시 선택되도록 pointerdown에서 처리 (키보드/스크린리더는 click 유지)
+  const runPointerTap = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    handler: () => void
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    lastPointerDownRef.current = Date.now();
+    handler();
+  };
+
+  const runClickFallback = (handler: () => void) => {
+    if (Date.now() - lastPointerDownRef.current < 500) return;
+    handler();
+  };
 
   useEffect(() => {
     return () => {
@@ -74,7 +90,7 @@ export function App() {
       setIsCompleted(false);
       triggerPopAnimation();
       playMagnetSnap();
-      speakCombination(c.phonetic, v.phonetic, nextSyllable);
+      speakCombination(c.name, v.phonetic, nextSyllable);
     },
     [triggerPopAnimation]
   );
@@ -152,7 +168,8 @@ export function App() {
                 <button
                   key={c.char}
                   type="button"
-                  onClick={() => handleSelectConsonant(c)}
+                  onPointerDown={(e) => runPointerTap(e, () => handleSelectConsonant(c))}
+                  onClick={() => runClickFallback(() => handleSelectConsonant(c))}
                   aria-pressed={selectedConsonant.char === c.char}
                   className={`letter-tile consonant-tile ${
                     selectedConsonant.char === c.char ? 'is-selected' : ''
@@ -170,7 +187,8 @@ export function App() {
                 <button
                   key={v.char}
                   type="button"
-                  onClick={() => handleSelectVowel(v)}
+                  onPointerDown={(e) => runPointerTap(e, () => handleSelectVowel(v))}
+                  onClick={() => runClickFallback(() => handleSelectVowel(v))}
                   aria-pressed={selectedVowel.char === v.char}
                   className={`letter-tile vowel-tile ${
                     selectedVowel.char === v.char ? 'is-selected' : ''
@@ -193,7 +211,7 @@ export function App() {
             isCompleted={isCompleted}
             onTapConsonant={() => {
               playPop(500);
-              speakKorean(selectedConsonant.phonetic, 0.85);
+              speakKorean(selectedConsonant.name, 0.85);
             }}
             onTapVowel={() => {
               playPop(620);
@@ -202,7 +220,7 @@ export function App() {
             onReplaySound={() => {
               triggerPopAnimation();
               speakCombination(
-                selectedConsonant.phonetic,
+                selectedConsonant.name,
                 selectedVowel.phonetic,
                 currentSyllable
               );
@@ -225,10 +243,18 @@ export function App() {
               <button
                 key={brush.id}
                 type="button"
-                onClick={() => {
-                  playPop(700);
-                  setActiveBrush(brush);
-                }}
+                onPointerDown={(e) =>
+                  runPointerTap(e, () => {
+                    playPop(700);
+                    setActiveBrush(brush);
+                  })
+                }
+                onClick={() =>
+                  runClickFallback(() => {
+                    playPop(700);
+                    setActiveBrush(brush);
+                  })
+                }
                 aria-label={brush.label}
                 aria-pressed={activeBrush.id === brush.id}
                 className={`crayon-swatch ${brush.isRainbow ? 'is-rainbow' : ''} ${
