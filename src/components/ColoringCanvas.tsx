@@ -12,20 +12,34 @@ interface ColoringCanvasProps {
   onReset?: () => void;
 }
 
+interface CoverageCell {
+  // 체크포인트 셀에 속한 획 중심부(코어) 픽셀의 RGBA alpha 바이트 오프셋 목록
+  sampleOffsets: number[];
+}
+
 interface CanvasBuffers {
   paint: HTMLCanvasElement;
   temp: HTMLCanvasElement;
   fullMask: HTMLCanvasElement;
   consonantTint: HTMLCanvasElement;
   vowelTint: HTMLCanvasElement;
-  fullMaskPixels: Uint8ClampedArray | null;
+  coreSampleOffsets: number[];
+  coverageCells: CoverageCell[];
 }
 
 const CANVAS_SIZE = 440;
 const FONT_STACK = "'Jua', 'Noto Sans KR', sans-serif";
 const GLYPH_FONT = `900 ${Math.round(CANVAS_SIZE * 0.74)}px ${FONT_STACK}`;
 const MAX_PIXEL_RATIO = 2;
-const COMPLETE_THRESHOLD = 70;
+
+// 획 중심부(코어) 기반 완료 판정 파라미터
+const SAMPLE_STEP = 4;
+const GRID_SIZE = CANVAS_SIZE / SAMPLE_STEP; // 110 x 110 샘플 그리드
+const CORE_EROSION_STEPS = 3; // 외곽 12px(3*4px) 테두리를 제외해 획 중심선 기준으로 자연스럽게 판정
+const CELL_GRID_SIZE = 7; // 28px x 28px 체크포인트 셀
+const MIN_CORE_CELL_SAMPLES = 4;
+const CELL_PAINT_RATIO = 0.35; // 각 획 구간 코어가 35% 이상 칠해지면 통과 (빠뜨린 획은 0%로 확실히 차단)
+const CORE_COMPLETE_THRESHOLD = 80; // 전체 획 코어 면적도 80% 이상 채워져야 완료
 
 function getPixelRatio(): number {
   if (typeof window === 'undefined') return 1;
@@ -42,11 +56,131 @@ function createCanvas(size: number, willReadFrequently = false): HTMLCanvasEleme
   return canvas;
 }
 
+function buildErodedCoreGrid(maskGrid: Uint8Array, radius: number): {
+  coreGrid: Uint8Array;
+  coreCount: number;
+} {
+  const coreGrid = new Uint8Array(GRID_SIZE * GRID_SIZE);
+  let coreCount = 0;
+
+  for (let gy = 0; gy < GRID_SIZE; gy++) {
+    for (let gx = 0; gx < GRID_SIZE; gx++) {
+      const idx = gy * GRID_SIZE + gx;
+      if (!maskGrid[idx]) continue;
+
+      if (radius === 0) {
+        coreGrid[idx] = 1;
+        coreCount++;
+        continue;
+      }
+
+      if (
+        gx < radius ||
+        gx >= GRID_SIZE - radius ||
+        gy < radius ||
+        gy >= GRID_SIZE - radius
+      ) {
+        continue;
+      }
+
+      // 상하좌우(radius)와 대각선(1)이 모두 글자 내부인 픽셀만 획 중심부로 채택
+      const insideCardinal =
+        maskGrid[gy * GRID_SIZE + (gx - radius)] &&
+        maskGrid[gy * GRID_SIZE + (gx + radius)] &&
+        maskGrid[(gy - radius) * GRID_SIZE + gx] &&
+        maskGrid[(gy + radius) * GRID_SIZE + gx];
+
+      if (!insideCardinal) continue;
+
+      const diag = Math.max(1, radius - 1);
+      const insideDiag =
+        maskGrid[(gy - diag) * GRID_SIZE + (gx - diag)] &&
+        maskGrid[(gy - diag) * GRID_SIZE + (gx + diag)] &&
+        maskGrid[(gy + diag) * GRID_SIZE + (gx - diag)] &&
+        maskGrid[(gy + diag) * GRID_SIZE + (gx + diag)];
+
+      if (insideDiag) {
+        coreGrid[idx] = 1;
+        coreCount++;
+      }
+    }
+  }
+
+  return { coreGrid, coreCount };
+}
+
+function analyzeGlyphCoverage(maskPixels: Uint8ClampedArray | null): {
+  coreSampleOffsets: number[];
+  coverageCells: CoverageCell[];
+} {
+  if (!maskPixels) {
+    return { coreSampleOffsets: [], coverageCells: [] };
+  }
+
+  const maskGrid = new Uint8Array(GRID_SIZE * GRID_SIZE);
+  let totalMaskCount = 0;
+
+  for (let gy = 0; gy < GRID_SIZE; gy++) {
+    const y = gy * SAMPLE_STEP;
+    for (let gx = 0; gx < GRID_SIZE; gx++) {
+      const x = gx * SAMPLE_STEP;
+      const alphaOffset = (y * CANVAS_SIZE + x) * 4 + 3;
+      if (maskPixels[alphaOffset] > 80) {
+        maskGrid[gy * GRID_SIZE + gx] = 1;
+        totalMaskCount++;
+      }
+    }
+  }
+
+  if (totalMaskCount === 0) {
+    return { coreSampleOffsets: [], coverageCells: [] };
+  }
+
+  // 기본 12px 침식으로 획 중심선 코어 추출, 폰트가 얇은 폴백 환경이면 단계적으로 반경 축소
+  let coreGrid: Uint8Array = maskGrid;
+  for (let radius = CORE_EROSION_STEPS; radius >= 0; radius--) {
+    const result = buildErodedCoreGrid(maskGrid, radius);
+    coreGrid = result.coreGrid;
+    if (radius === 0 || result.coreCount >= totalMaskCount * 0.14) {
+      break;
+    }
+  }
+
+  const coreSampleOffsets: number[] = [];
+  const coverageCells: CoverageCell[] = [];
+
+  for (let cellGy = 0; cellGy < GRID_SIZE; cellGy += CELL_GRID_SIZE) {
+    const maxGy = Math.min(cellGy + CELL_GRID_SIZE, GRID_SIZE);
+    for (let cellGx = 0; cellGx < GRID_SIZE; cellGx += CELL_GRID_SIZE) {
+      const maxGx = Math.min(cellGx + CELL_GRID_SIZE, GRID_SIZE);
+      const cellOffsets: number[] = [];
+
+      for (let gy = cellGy; gy < maxGy; gy++) {
+        const y = gy * SAMPLE_STEP;
+        for (let gx = cellGx; gx < maxGx; gx++) {
+          if (coreGrid[gy * GRID_SIZE + gx]) {
+            const alphaOffset = (y * CANVAS_SIZE + gx * SAMPLE_STEP) * 4 + 3;
+            cellOffsets.push(alphaOffset);
+            coreSampleOffsets.push(alphaOffset);
+          }
+        }
+      }
+
+      if (cellOffsets.length >= MIN_CORE_CELL_SAMPLES) {
+        coverageCells.push({ sampleOffsets: cellOffsets });
+      }
+    }
+  }
+
+  return { coreSampleOffsets, coverageCells };
+}
+
 function createGlyphMasks(syllable: string, vowelPlacement: VowelPlacement): {
   fullMask: HTMLCanvasElement;
   consonantTint: HTMLCanvasElement;
   vowelTint: HTMLCanvasElement;
-  fullMaskPixels: Uint8ClampedArray | null;
+  coreSampleOffsets: number[];
+  coverageCells: CoverageCell[];
 } {
   const size = CANVAS_SIZE;
   const fullMask = createCanvas(size, true);
@@ -105,7 +239,14 @@ function createGlyphMasks(syllable: string, vowelPlacement: VowelPlacement): {
     vCtx.fillRect(0, 0, size, size);
   }
 
-  return { fullMask, consonantTint, vowelTint, fullMaskPixels };
+  const coverage = analyzeGlyphCoverage(fullMaskPixels);
+
+  return {
+    fullMask,
+    consonantTint,
+    vowelTint,
+    ...coverage,
+  };
 }
 
 interface SurfaceProps extends ColoringCanvasProps {
@@ -148,9 +289,9 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
     ctx.imageSmoothingEnabled = true;
     ctx.clearRect(0, 0, size, size);
 
-    // 1. 글자 바탕 (자음=은은한 파랑, 모음=은은한 주황)
+    // 1. 글자 바탕 (자음=은은한 파랑, 모음=은은한 주황 — 덜 칠한 획이 눈에 잘 띄도록)
     ctx.save();
-    ctx.globalAlpha = 0.2;
+    ctx.globalAlpha = 0.24;
     ctx.drawImage(buffers.consonantTint, 0, 0, size, size);
     ctx.drawImage(buffers.vowelTint, 0, 0, size, size);
     ctx.restore();
@@ -214,44 +355,66 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
     };
   }, [syllable, vowelPlacement, renderDisplay]);
 
-  const computeCoverage = useCallback((): number => {
+  const computeCoverage = useCallback((): {
+    corePct: number;
+    coveredCells: number;
+    totalCells: number;
+  } => {
     const buffers = buffersRef.current;
-    if (!buffers || !buffers.fullMaskPixels) return 0;
+    if (!buffers || buffers.coreSampleOffsets.length === 0) {
+      return { corePct: 0, coveredCells: 0, totalCells: 0 };
+    }
 
     const pCtx = buffers.paint.getContext('2d', { willReadFrequently: true });
-    if (!pCtx) return 0;
+    if (!pCtx) return { corePct: 0, coveredCells: 0, totalCells: 0 };
 
-    const step = 4;
-    const mData = buffers.fullMaskPixels;
     const pData = pCtx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
 
-    let maskPixels = 0;
-    let paintedPixels = 0;
-
-    for (let y = 0; y < CANVAS_SIZE; y += step) {
-      for (let x = 0; x < CANVAS_SIZE; x += step) {
-        const idx = (y * CANVAS_SIZE + x) * 4 + 3;
-        if (mData[idx] > 80) {
-          maskPixels++;
-          if (pData[idx] > 40) {
-            paintedPixels++;
-          }
-        }
+    // 1. 전체 획 중심부(코어) 채움률 계산
+    let totalCorePainted = 0;
+    for (const offset of buffers.coreSampleOffsets) {
+      if (pData[offset] > 40) {
+        totalCorePainted++;
       }
     }
 
-    if (maskPixels === 0) return 0;
-    return Math.min(100, Math.round((paintedPixels / maskPixels) * 100));
+    // 2. 모든 획 구간(28px 코어 셀)별 통과 여부 검사
+    let coveredCells = 0;
+    for (const cell of buffers.coverageCells) {
+      let cellPainted = 0;
+      for (const offset of cell.sampleOffsets) {
+        if (pData[offset] > 40) {
+          cellPainted++;
+        }
+      }
+      if (cellPainted / cell.sampleOffsets.length >= CELL_PAINT_RATIO) {
+        coveredCells++;
+      }
+    }
+
+    const corePct = Math.min(
+      100,
+      Math.round((totalCorePainted / buffers.coreSampleOffsets.length) * 100)
+    );
+
+    return {
+      corePct,
+      coveredCells,
+      totalCells: buffers.coverageCells.length,
+    };
   }, []);
 
   const evaluateProgress = useCallback(() => {
     if (isDoneRef.current) return;
 
-    const rawPct = computeCoverage();
-    const displayPct = Math.min(100, Math.round((rawPct / COMPLETE_THRESHOLD) * 100));
-    setProgress(displayPct);
+    const { corePct, coveredCells, totalCells } = computeCoverage();
+    const overallRatio = Math.min(1, corePct / CORE_COMPLETE_THRESHOLD);
+    const cellRatio = totalCells > 0 ? coveredCells / totalCells : overallRatio;
 
-    if (rawPct >= COMPLETE_THRESHOLD) {
+    const allStrokesCovered = totalCells > 0 ? coveredCells === totalCells : true;
+    const isComplete = corePct >= CORE_COMPLETE_THRESHOLD && allStrokesCovered;
+
+    if (isComplete) {
       isDoneRef.current = true;
       setIsDone(true);
       setProgress(100);
@@ -265,7 +428,12 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
       speakKorean(syllable, 0.84);
       onComplete?.(syllable);
       scheduleRender();
+      return;
     }
+
+    // 모든 획을 통과하기 전까지는 진행 바가 100%로 먼저 차지 않도록 99% 상한 적용
+    const displayPct = Math.min(99, Math.round(Math.min(overallRatio, cellRatio) * 100));
+    setProgress(displayPct);
   }, [computeCoverage, onComplete, scheduleRender, syllable]);
 
   const drawCrayonSegment = (
@@ -281,8 +449,8 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
 
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
     const steps = Math.max(1, Math.ceil(dist / 4));
-    // 어린아이 손가락 터치에서도 시원하게 채워지도록 넉넉한 브러시 크기
-    const baseRadius = 22 + Math.min(1, Math.max(0.2, pressure)) * 12;
+    // Jua 글꼴 획 폭에 맞춰 한 번의 자연스러운 획으로 중심부를 채우면서 옆 획 번짐은 억제
+    const baseRadius = 20 + Math.min(1, Math.max(0.2, pressure)) * 8;
 
     const pad = baseRadius + 4;
     const minX = Math.max(0, Math.floor(Math.min(from.x, to.x) - pad));
