@@ -1,4 +1,4 @@
-import { expect, Page, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 async function readProgressPercent(page: Page): Promise<number> {
   const widthStyle = await page.locator('.progress-fill').evaluate((el) => {

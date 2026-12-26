@@ -28,3 +28,6 @@ test-results/
 playwright-report/
 blob-report/
 playwright/.cache/
+
+# Local agent guide (absolute local paths)
+GEMINI.md
