@@ -1,0 +1,120 @@
+import { expect, Page, test } from '@playwright/test';
+
+async function readProgressPercent(page: Page): Promise<number> {
+  const widthStyle = await page.locator('.progress-fill').evaluate((el) => {
+    return (el as HTMLElement).style.width || '0%';
+  });
+  return Number.parseFloat(widthStyle.replace('%', '')) || 0;
+}
+
+async function scrubCenterCanvas(page: Page) {
+  const canvas = page.locator('.drawing-canvas');
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('Drawing canvas bounding box not found');
+
+  for (const yRatio of [0.3, 0.45, 0.6, 0.72]) {
+    const startX = box.x + box.width * 0.2;
+    const endX = box.x + box.width * 0.8;
+    const y = box.y + box.height * yRatio;
+    await page.mouse.move(startX, y);
+    await page.mouse.down();
+    await page.mouse.move(endX, y, { steps: 10 });
+    await page.mouse.up();
+  }
+}
+
+test.describe('한글 놀이터 E2E', () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto('./');
+    await expect(page.getByRole('heading', { name: '한글 놀이터' })).toBeVisible();
+  });
+
+  test('초기 로드 시 1단계 자음 5개, 모음 4개, 크레파스 6종 및 기본 글자 가가 표시된다', async ({
+    page,
+  }) => {
+    const pageErrors: Error[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err));
+
+    await expect(page.locator('.playground-board')).toHaveAttribute('data-stage', '1');
+    await expect(page.locator('.consonant-tile')).toHaveCount(5);
+    await expect(page.locator('.vowel-tile')).toHaveCount(4);
+    await expect(page.locator('.crayon-swatch')).toHaveCount(6);
+    await expect(page.locator('.result-char')).toHaveText('가');
+    expect(pageErrors).toEqual([]);
+  });
+
+  test('자음과 모음 타일을 선택하면 한글 음절이 즉시 조합된다', async ({ page }) => {
+    await page.locator('.consonant-tile', { hasText: 'ㄴ' }).click();
+    await expect(page.locator('.result-char')).toHaveText('나');
+
+    await page.locator('.vowel-tile', { hasText: 'ㅗ' }).click();
+    await expect(page.locator('.result-char')).toHaveText('노');
+
+    await page.locator('.consonant-tile', { hasText: 'ㅁ' }).click();
+    await expect(page.locator('.result-char')).toHaveText('모');
+    await expect(page.locator('.consonant-chip .chip-char')).toHaveText('ㅁ');
+    await expect(page.locator('.vowel-chip .chip-char')).toHaveText('ㅗ');
+  });
+
+  test('크레파스 색상 전환, 캔버스 색칠 진행률 증가 및 지우기 초기화가 동작한다', async ({
+    page,
+  }) => {
+    const blueBrush = page.getByRole('button', { name: '파랑' });
+    await blueBrush.click();
+    await expect(blueBrush).toHaveAttribute('aria-pressed', 'true');
+
+    const rainbowBrush = page.getByRole('button', { name: '무지개' });
+    await rainbowBrush.click();
+    await expect(rainbowBrush).toHaveAttribute('aria-pressed', 'true');
+
+    expect(await readProgressPercent(page)).toBe(0);
+
+    await scrubCenterCanvas(page);
+    await expect.poll(() => readProgressPercent(page), { timeout: 5_000 }).toBeGreaterThan(0);
+
+    const clearBtn = page.getByRole('button', { name: /지우기|다시 칠하기/ });
+    await clearBtn.click();
+    await expect.poll(() => readProgressPercent(page), { timeout: 5_000 }).toBe(0);
+  });
+
+  test('어른 설정 모달에서 2·3단계 전환, 새로고침 유지 및 단계 하향 폴백이 동작한다', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: '어른 설정' }).click();
+    const dialog = page.getByRole('dialog', { name: '어른 설정' });
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByRole('button', { name: /2단계/ }).click();
+    await expect(page.locator('.playground-board')).toHaveAttribute('data-stage', '2');
+    await expect(page.locator('.consonant-tile')).toHaveCount(10);
+    await expect(page.locator('.vowel-tile')).toHaveCount(6);
+
+    await dialog.getByRole('button', { name: /3단계/ }).click();
+    await expect(page.locator('.playground-board')).toHaveAttribute('data-stage', '3');
+    await expect(page.locator('.consonant-tile')).toHaveCount(14);
+    await expect(page.locator('.vowel-tile')).toHaveCount(10);
+
+    await dialog.getByRole('button', { name: '설정 닫기' }).click();
+    await expect(dialog).toBeHidden();
+
+    // 새로고침 후 3단계 설정 유지 확인
+    await page.reload();
+    await expect(page.locator('.playground-board')).toHaveAttribute('data-stage', '3');
+    await expect(page.locator('.consonant-tile')).toHaveCount(14);
+    await expect(page.locator('.vowel-tile')).toHaveCount(10);
+
+    // 3단계 전용 자모 선택 후 1단계로 하향 시 1단계 기본 글자(가)로 안전 폴백
+    await page.locator('.consonant-tile', { hasText: 'ㅎ' }).click();
+    await page.locator('.vowel-tile', { hasText: 'ㅠ' }).click();
+    await expect(page.locator('.result-char')).toHaveText('휴');
+
+    await page.getByRole('button', { name: '어른 설정' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: /1단계/ }).click();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+
+    await expect(page.locator('.playground-board')).toHaveAttribute('data-stage', '1');
+    await expect(page.locator('.result-char')).toHaveText('가');
+  });
+});
