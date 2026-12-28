@@ -1,3 +1,5 @@
+export type ConsonantReadMode = 'name' | 'phonetic';
+
 interface WavNote {
   freq: number;
   delay: number;
@@ -17,6 +19,10 @@ const isIOS =
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
 let audioCtx: AudioContext | null = null;
+let crayonNoiseBuffer: AudioBuffer | null = null;
+let lastScratchAt = 0;
+let sfxEnabled = true;
+let lastPraiseIndex = -1;
 let speechAudioEl: HTMLAudioElement | null = null;
 // Chrome에서 발화 도중 GC로 끊기는 문제를 막기 위해 현재 발화 객체를 모듈 변수에 보관
 let activeUtterance: SpeechSynthesisUtterance | null = null;
@@ -134,8 +140,9 @@ if (hasWindow) {
   });
 }
 
-function playNotes(notes: WavNote[]): void {
+function playNotes(notes: WavNote[], bypassMute = false): void {
   if (!hasWindow) return;
+  if (!bypassMute && !sfxEnabled) return;
   setPlaybackAudioSession();
   const ctx = getAudioContext();
   if (!ctx) return;
@@ -170,8 +177,65 @@ function playNotes(notes: WavNote[]): void {
   }
 }
 
+export function setSfxEnabled(enabled: boolean): void {
+  sfxEnabled = enabled;
+}
+
+export function isSfxEnabled(): boolean {
+  return sfxEnabled;
+}
+
 export function playHtmlAudioChime(): void {
-  playNotes([{ freq: 660, delay: 0, duration: 0.2, volume: 0.45 }]);
+  playNotes([{ freq: 660, delay: 0, duration: 0.2, volume: 0.45 }], true);
+}
+
+export function playCrayonScratch(): void {
+  if (!hasWindow || !sfxEnabled) return;
+  const nowMs = Date.now();
+  if (nowMs - lastScratchAt < 85) return;
+  lastScratchAt = nowMs;
+
+  setPlaybackAudioSession();
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  resumeAudioContext();
+
+  try {
+    if (!crayonNoiseBuffer || crayonNoiseBuffer.sampleRate !== ctx.sampleRate) {
+      const length = Math.max(1, Math.floor(ctx.sampleRate * 0.06));
+      const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        data[i] = (Math.random() * 2 - 1) * 0.6;
+      }
+      crayonNoiseBuffer = buffer;
+    }
+
+    const startTime = ctx.currentTime;
+    const stopTime = startTime + 0.055;
+
+    const source = ctx.createBufferSource();
+    source.buffer = crayonNoiseBuffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(1100 + Math.random() * 450, startTime);
+    filter.Q.setValueAtTime(1.4, startTime);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, startTime);
+    gain.gain.exponentialRampToValueAtTime(0.055, startTime + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, stopTime);
+
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    source.start(startTime);
+    source.stop(stopTime + 0.01);
+  } catch {
+    // ignore
+  }
 }
 
 export function playPop(pitch = 520): void {
@@ -275,6 +339,18 @@ export function speakCombination(
   syllable: string
 ): void {
   speakKorean(`${consonantPhonetic}, ${vowelPhonetic}, ${syllable}!`);
+}
+
+const PRAISE_TAILS = ['정말 잘했어!', '최고야!', '멋져요!', '참 잘했어요!'];
+
+export function pickPraisePhrase(syllable: string, word?: string): string {
+  let idx = Math.floor(Math.random() * PRAISE_TAILS.length);
+  if (idx === lastPraiseIndex) {
+    idx = (idx + 1) % PRAISE_TAILS.length;
+  }
+  lastPraiseIndex = idx;
+  const tail = PRAISE_TAILS[idx];
+  return word ? `${syllable}! ${word}! ${tail}` : `${syllable}! ${tail}`;
 }
 
 export function getAudioDiagnostics(): string {

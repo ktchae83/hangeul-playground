@@ -1,9 +1,15 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import confetti from 'canvas-confetti';
-import { ArrowRight, Eraser, RotateCcw, Star } from 'lucide-react';
+import { ArrowRight, Eraser, RotateCcw, Sparkles, Star } from 'lucide-react';
 import type { BrushColor, VowelPlacement } from '../data/hangeul';
 import { getSyllableWord } from '../data/words';
-import { playCelebration, playPop, speakKorean } from '../utils/sound';
+import {
+  pickPraisePhrase,
+  playCelebration,
+  playCrayonScratch,
+  playPop,
+  speakKorean,
+} from '../utils/sound';
 
 interface ColoringCanvasProps {
   vowelPlacement: VowelPlacement;
@@ -17,6 +23,8 @@ interface ColoringCanvasProps {
 interface CoverageCell {
   // 체크포인트 셀에 속한 획 중심부(코어) 픽셀의 RGBA alpha 바이트 오프셋 목록
   sampleOffsets: number[];
+  centerX: number;
+  centerY: number;
 }
 
 interface CanvasBuffers {
@@ -42,6 +50,8 @@ const CELL_GRID_SIZE = 7; // 28px x 28px 체크포인트 셀
 const MIN_CORE_CELL_SAMPLES = 4;
 const CELL_PAINT_RATIO = 0.35; // 각 획 구간 코어가 35% 이상 칠해지면 통과 (빠뜨린 획은 0%로 확실히 차단)
 const CORE_COMPLETE_THRESHOLD = 80; // 전체 획 코어 면적도 80% 이상 채워져야 완료
+const HINT_PROGRESS_THRESHOLD = 65; // 진행률 65% 이상에서 멈추면 덜 칠한 획 힌트 표시
+const HINT_IDLE_DELAY_MS = 2200;
 
 function getPixelRatio(): number {
   if (typeof window === 'undefined') return 1;
@@ -156,20 +166,29 @@ function analyzeGlyphCoverage(maskPixels: Uint8ClampedArray | null): {
     for (let cellGx = 0; cellGx < GRID_SIZE; cellGx += CELL_GRID_SIZE) {
       const maxGx = Math.min(cellGx + CELL_GRID_SIZE, GRID_SIZE);
       const cellOffsets: number[] = [];
+      let sumX = 0;
+      let sumY = 0;
 
       for (let gy = cellGy; gy < maxGy; gy++) {
         const y = gy * SAMPLE_STEP;
         for (let gx = cellGx; gx < maxGx; gx++) {
           if (coreGrid[gy * GRID_SIZE + gx]) {
-            const alphaOffset = (y * CANVAS_SIZE + gx * SAMPLE_STEP) * 4 + 3;
+            const x = gx * SAMPLE_STEP;
+            const alphaOffset = (y * CANVAS_SIZE + x) * 4 + 3;
             cellOffsets.push(alphaOffset);
             coreSampleOffsets.push(alphaOffset);
+            sumX += x;
+            sumY += y;
           }
         }
       }
 
       if (cellOffsets.length >= MIN_CORE_CELL_SAMPLES) {
-        coverageCells.push({ sampleOffsets: cellOffsets });
+        coverageCells.push({
+          sampleOffsets: cellOffsets,
+          centerX: sumX / cellOffsets.length,
+          centerY: sumY / cellOffsets.length,
+        });
       }
     }
   }
@@ -270,6 +289,7 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
   const [pixelRatio] = useState(getPixelRatio);
   const [progress, setProgress] = useState<number>(0);
   const [isDone, setIsDone] = useState<boolean>(false);
+  const [hintPoint, setHintPoint] = useState<{ x: number; y: number } | null>(null);
 
   const isDoneRef = useRef(false);
   const isDrawingRef = useRef(false);
@@ -279,6 +299,14 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
   const rainbowHueRef = useRef(0);
   const strokeCountRef = useRef(0);
   const renderRafRef = useRef<number | null>(null);
+  const hintTimerRef = useRef<number | null>(null);
+
+  const clearHintTimer = useCallback(() => {
+    if (hintTimerRef.current !== null) {
+      window.clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = null;
+    }
+  }, []);
 
   const renderDisplay = useCallback(() => {
     const display = displayCanvasRef.current;
@@ -352,25 +380,27 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
 
     return () => {
       cancelled = true;
+      clearHintTimer();
       if (renderRafRef.current !== null) {
         window.cancelAnimationFrame(renderRafRef.current);
         renderRafRef.current = null;
       }
     };
-  }, [syllable, vowelPlacement, renderDisplay]);
+  }, [syllable, vowelPlacement, renderDisplay, clearHintTimer]);
 
   const computeCoverage = useCallback((): {
     corePct: number;
     coveredCells: number;
     totalCells: number;
+    nextHintPoint: { x: number; y: number } | null;
   } => {
     const buffers = buffersRef.current;
     if (!buffers || buffers.coreSampleOffsets.length === 0) {
-      return { corePct: 0, coveredCells: 0, totalCells: 0 };
+      return { corePct: 0, coveredCells: 0, totalCells: 0, nextHintPoint: null };
     }
 
     const pCtx = buffers.paint.getContext('2d', { willReadFrequently: true });
-    if (!pCtx) return { corePct: 0, coveredCells: 0, totalCells: 0 };
+    if (!pCtx) return { corePct: 0, coveredCells: 0, totalCells: 0, nextHintPoint: null };
 
     const pData = pCtx.getImageData(0, 0, CANVAS_SIZE, CANVAS_SIZE).data;
 
@@ -382,8 +412,11 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
       }
     }
 
-    // 2. 모든 획 구간(28px 코어 셀)별 통과 여부 검사
+    // 2. 모든 획 구간(28px 코어 셀)별 통과 여부 검사 + 가장 덜 칠한 셀 위치 추출
     let coveredCells = 0;
+    let lowestRatio = Number.POSITIVE_INFINITY;
+    let nextHintPoint: { x: number; y: number } | null = null;
+
     for (const cell of buffers.coverageCells) {
       let cellPainted = 0;
       for (const offset of cell.sampleOffsets) {
@@ -391,8 +424,12 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
           cellPainted++;
         }
       }
-      if (cellPainted / cell.sampleOffsets.length >= CELL_PAINT_RATIO) {
+      const ratio = cellPainted / cell.sampleOffsets.length;
+      if (ratio >= CELL_PAINT_RATIO) {
         coveredCells++;
+      } else if (ratio < lowestRatio) {
+        lowestRatio = ratio;
+        nextHintPoint = { x: cell.centerX, y: cell.centerY };
       }
     }
 
@@ -405,43 +442,56 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
       corePct,
       coveredCells,
       totalCells: buffers.coverageCells.length,
+      nextHintPoint,
     };
   }, []);
 
-  const evaluateProgress = useCallback(() => {
-    if (isDoneRef.current) return;
+  const evaluateProgress = useCallback(
+    (scheduleHintOnIdle = false) => {
+      if (isDoneRef.current) return;
 
-    const { corePct, coveredCells, totalCells } = computeCoverage();
-    const overallRatio = Math.min(1, corePct / CORE_COMPLETE_THRESHOLD);
-    const cellRatio = totalCells > 0 ? coveredCells / totalCells : overallRatio;
+      const { corePct, coveredCells, totalCells, nextHintPoint } = computeCoverage();
+      const overallRatio = Math.min(1, corePct / CORE_COMPLETE_THRESHOLD);
+      const cellRatio = totalCells > 0 ? coveredCells / totalCells : overallRatio;
 
-    const allStrokesCovered = totalCells > 0 ? coveredCells === totalCells : true;
-    const isComplete = corePct >= CORE_COMPLETE_THRESHOLD && allStrokesCovered;
+      const allStrokesCovered = totalCells > 0 ? coveredCells === totalCells : true;
+      const isComplete = corePct >= CORE_COMPLETE_THRESHOLD && allStrokesCovered;
 
-    if (isComplete) {
-      isDoneRef.current = true;
-      setIsDone(true);
-      setProgress(100);
-      playCelebration();
-      confetti({
-        particleCount: 75,
-        spread: 78,
-        origin: { y: 0.58 },
-        disableForReducedMotion: true,
-      });
-      const completionSpeech = wordItem
-        ? `${syllable}! ${wordItem.word}!`
-        : `${syllable}! 잘했어!`;
-      speakKorean(completionSpeech, 0.84);
-      onComplete?.(syllable);
-      scheduleRender();
-      return;
-    }
+      if (isComplete) {
+        clearHintTimer();
+        setHintPoint(null);
+        isDoneRef.current = true;
+        setIsDone(true);
+        setProgress(100);
+        playCelebration();
+        confetti({
+          particleCount: 75,
+          spread: 78,
+          origin: { y: 0.58 },
+          disableForReducedMotion: true,
+        });
+        speakKorean(pickPraisePhrase(syllable, wordItem?.word), 0.84);
+        onComplete?.(syllable);
+        scheduleRender();
+        return;
+      }
 
-    // 모든 획을 통과하기 전까지는 진행 바가 100%로 먼저 차지 않도록 99% 상한 적용
-    const displayPct = Math.min(99, Math.round(Math.min(overallRatio, cellRatio) * 100));
-    setProgress(displayPct);
-  }, [computeCoverage, onComplete, scheduleRender, syllable, wordItem]);
+      // 모든 획을 통과하기 전까지는 진행 바가 100%로 먼저 차지 않도록 99% 상한 적용
+      const displayPct = Math.min(99, Math.round(Math.min(overallRatio, cellRatio) * 100));
+      setProgress(displayPct);
+
+      if (scheduleHintOnIdle && displayPct >= HINT_PROGRESS_THRESHOLD && nextHintPoint) {
+        clearHintTimer();
+        hintTimerRef.current = window.setTimeout(() => {
+          hintTimerRef.current = null;
+          if (!isDoneRef.current && !isDrawingRef.current) {
+            setHintPoint(nextHintPoint);
+          }
+        }, HINT_IDLE_DELAY_MS);
+      }
+    },
+    [clearHintTimer, computeCoverage, onComplete, scheduleRender, syllable, wordItem]
+  );
 
   const drawCrayonSegment = (
     from: { x: number; y: number },
@@ -533,6 +583,8 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
     isDrawingRef.current = true;
     activePointerIdRef.current = e.pointerId;
     activePointerTypeRef.current = e.pointerType;
+    clearHintTimer();
+    setHintPoint(null);
 
     const pt = getCanvasPoint(e);
     lastPointRef.current = pt;
@@ -544,13 +596,16 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
     if (!isDrawingRef.current || activePointerIdRef.current !== e.pointerId) return;
     const pt = getCanvasPoint(e);
     const prev = lastPointRef.current || pt;
+    if (Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 3) {
+      playCrayonScratch();
+    }
     drawCrayonSegment(prev, pt, e.pressure || 0.6);
     lastPointRef.current = pt;
     scheduleRender();
 
     strokeCountRef.current += 1;
     if (strokeCountRef.current % 8 === 0) {
-      evaluateProgress();
+      evaluateProgress(false);
     }
   };
 
@@ -560,7 +615,7 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
     activePointerIdRef.current = null;
     activePointerTypeRef.current = null;
     lastPointRef.current = null;
-    evaluateProgress();
+    evaluateProgress(true);
   };
 
   return (
@@ -578,6 +633,19 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
           onLostPointerCapture={handlePointerUp}
           onContextMenu={(e) => e.preventDefault()}
         />
+
+        {!isDone && hintPoint && (
+          <div
+            className="stroke-hint-pulse"
+            style={{
+              left: `${(hintPoint.x / CANVAS_SIZE) * 100}%`,
+              top: `${(hintPoint.y / CANVAS_SIZE) * 100}%`,
+            }}
+            aria-hidden="true"
+          >
+            <Sparkles size={20} />
+          </div>
+        )}
 
         <button
           type="button"

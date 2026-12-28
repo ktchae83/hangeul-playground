@@ -170,4 +170,57 @@ test.describe('한글 놀이터 E2E', () => {
     await page.reload();
     await expect(page.getByRole('button', { name: '글자 도감' })).toContainText('1/20');
   });
+
+  test('어른 설정에서 자음 읽기 방식과 효과음 설정을 전환하고 새로고침 후 유지한다', async ({
+    page,
+  }) => {
+    await page.getByRole('button', { name: '어른 설정' }).click();
+    const dialog = page.getByRole('dialog', { name: '어른 설정' });
+    await expect(dialog).toBeVisible();
+
+    const phoneticBtn = dialog.getByRole('button', { name: '소리 (그·느)' });
+    await phoneticBtn.click();
+    await expect(phoneticBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const sfxOffBtn = dialog.getByRole('button', { name: '꺼짐' });
+    await sfxOffBtn.click();
+    await expect(sfxOffBtn).toHaveAttribute('aria-pressed', 'true');
+
+    await page.reload();
+    await page.getByRole('button', { name: '어른 설정' }).click();
+    const reloadedDialog = page.getByRole('dialog', { name: '어른 설정' });
+    await expect(reloadedDialog.getByRole('button', { name: '소리 (그·느)' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await expect(reloadedDialog.getByRole('button', { name: '꺼짐' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+  });
+
+  test('대부분 칠한 뒤 잠시 멈추면 덜 칠한 획 위치에 반짝임 힌트가 표시된다', async ({
+    page,
+  }) => {
+    const canvas = page.locator('.drawing-canvas');
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error('Drawing canvas bounding box not found');
+
+    // 상단~중단(14%~66%)만 칠해 진행률 65% 이상 + 하단 미완료 상태 유도
+    for (let yRatio = 0.14; yRatio <= 0.66; yRatio += 0.06) {
+      const startX = box.x + box.width * 0.12;
+      const endX = box.x + box.width * 0.88;
+      const y = box.y + box.height * yRatio;
+      await page.mouse.move(startX, y);
+      await page.mouse.down();
+      await page.mouse.move(endX, y, { steps: 8 });
+      await page.mouse.up();
+    }
+
+    const pct = await readProgressPercent(page);
+    expect(pct).toBeGreaterThanOrEqual(65);
+    expect(pct).toBeLessThan(100);
+
+    await expect(page.locator('.stroke-hint-pulse')).toBeVisible({ timeout: 5_000 });
+  });
 });

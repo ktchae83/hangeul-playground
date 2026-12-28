@@ -13,8 +13,10 @@ import {
 import {
   playMagnetSnap,
   playPop,
+  setSfxEnabled as syncSfxEnabled,
   speakCombination,
   speakKorean,
+  type ConsonantReadMode,
 } from './utils/sound';
 import { CombineStage } from './components/CombineStage';
 import { ColoringCanvas } from './components/ColoringCanvas';
@@ -24,6 +26,32 @@ import './App.css';
 
 const STAGE_STORAGE_KEY = 'hangeul-playground:stage';
 const COMPLETED_STORAGE_KEY = 'hangeul-playground:completed';
+const CONSONANT_MODE_STORAGE_KEY = 'hangeul-playground:consonant-mode';
+const SFX_STORAGE_KEY = 'hangeul-playground:sfx';
+
+function readInitialConsonantMode(): ConsonantReadMode {
+  if (typeof window === 'undefined') return 'name';
+  try {
+    const raw = window.localStorage.getItem(CONSONANT_MODE_STORAGE_KEY);
+    return raw === 'phonetic' ? 'phonetic' : 'name';
+  } catch {
+    return 'name';
+  }
+}
+
+function readInitialSfxEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(SFX_STORAGE_KEY);
+    return raw === 'false' ? false : true;
+  } catch {
+    return true;
+  }
+}
+
+function getConsonantSpeech(c: ConsonantItem, mode: ConsonantReadMode): string {
+  return mode === 'phonetic' ? c.phonetic : c.name;
+}
 
 function readInitialStage(): LearningStageId {
   if (typeof window === 'undefined') return 1;
@@ -67,8 +95,16 @@ export function App() {
   const [justCombined, setJustCombined] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
   const [completedSyllables, setCompletedSyllables] = useState<string[]>(readCompletedSyllables);
+  const [consonantReadMode, setConsonantReadMode] = useState<ConsonantReadMode>(
+    readInitialConsonantMode
+  );
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(readInitialSfxEnabled);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [stickerBookOpen, setStickerBookOpen] = useState(false);
+
+  useEffect(() => {
+    syncSfxEnabled(sfxEnabled);
+  }, [sfxEnabled]);
 
   const completedSet = useMemo(() => new Set(completedSyllables), [completedSyllables]);
   const stageSyllables = useMemo(
@@ -132,9 +168,9 @@ export function App() {
       setIsCompleted(false);
       triggerPopAnimation();
       playMagnetSnap();
-      speakCombination(c.name, v.phonetic, nextSyllable);
+      speakCombination(getConsonantSpeech(c, consonantReadMode), v.phonetic, nextSyllable);
     },
-    [triggerPopAnimation]
+    [consonantReadMode, triggerPopAnimation]
   );
 
   const handleSelectConsonant = (c: ConsonantItem) => {
@@ -170,6 +206,25 @@ export function App() {
       setIsCompleted(false);
     }
   };
+
+  const handleChangeConsonantReadMode = useCallback((mode: ConsonantReadMode) => {
+    setConsonantReadMode(mode);
+    try {
+      window.localStorage.setItem(CONSONANT_MODE_STORAGE_KEY, mode);
+    } catch {
+      // 프라이빗 브라우징 등 저장 불가 환경 무시
+    }
+  }, []);
+
+  const handleToggleSfx = useCallback((enabled: boolean) => {
+    syncSfxEnabled(enabled);
+    setSfxEnabled(enabled);
+    try {
+      window.localStorage.setItem(SFX_STORAGE_KEY, String(enabled));
+    } catch {
+      // 프라이빗 브라우징 등 저장 불가 환경 무시
+    }
+  }, []);
 
   const handleCanvasComplete = useCallback(
     (syllable: string) => {
@@ -307,7 +362,7 @@ export function App() {
             isCompleted={isCompleted}
             onTapConsonant={() => {
               playPop(500);
-              speakKorean(selectedConsonant.name, 0.85);
+              speakKorean(getConsonantSpeech(selectedConsonant, consonantReadMode), 0.85);
             }}
             onTapVowel={() => {
               playPop(620);
@@ -316,7 +371,7 @@ export function App() {
             onReplaySound={() => {
               triggerPopAnimation();
               speakCombination(
-                selectedConsonant.name,
+                getConsonantSpeech(selectedConsonant, consonantReadMode),
                 selectedVowel.phonetic,
                 currentSyllable
               );
@@ -369,7 +424,11 @@ export function App() {
       <ParentSettingsModal
         isOpen={settingsOpen}
         stageId={stageId}
+        consonantReadMode={consonantReadMode}
+        sfxEnabled={sfxEnabled}
         onSelectStage={handleChangeStage}
+        onChangeConsonantReadMode={handleChangeConsonantReadMode}
+        onToggleSfx={handleToggleSfx}
         onClose={() => setSettingsOpen(false)}
       />
 
