@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import confetti from 'canvas-confetti';
-import { Eraser, RotateCcw, Star } from 'lucide-react';
+import { ArrowRight, Eraser, RotateCcw, Star } from 'lucide-react';
 import type { BrushColor, VowelPlacement } from '../data/hangeul';
+import { getSyllableWord } from '../data/words';
 import { playCelebration, playPop, speakKorean } from '../utils/sound';
 
 interface ColoringCanvasProps {
@@ -10,6 +11,7 @@ interface ColoringCanvasProps {
   activeBrush: BrushColor;
   onComplete?: (syllable: string) => void;
   onReset?: () => void;
+  onNextSyllable?: () => void;
 }
 
 interface CoverageCell {
@@ -259,7 +261,9 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
   activeBrush,
   onComplete,
   onClear,
+  onNextSyllable,
 }) => {
+  const wordItem = getSyllableWord(syllable);
   const displayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const buffersRef = useRef<CanvasBuffers | null>(null);
 
@@ -425,7 +429,10 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
         origin: { y: 0.58 },
         disableForReducedMotion: true,
       });
-      speakKorean(syllable, 0.84);
+      const completionSpeech = wordItem
+        ? `${syllable}! ${wordItem.word}!`
+        : `${syllable}! 잘했어!`;
+      speakKorean(completionSpeech, 0.84);
       onComplete?.(syllable);
       scheduleRender();
       return;
@@ -434,7 +441,7 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
     // 모든 획을 통과하기 전까지는 진행 바가 100%로 먼저 차지 않도록 99% 상한 적용
     const displayPct = Math.min(99, Math.round(Math.min(overallRatio, cellRatio) * 100));
     setProgress(displayPct);
-  }, [computeCoverage, onComplete, scheduleRender, syllable]);
+  }, [computeCoverage, onComplete, scheduleRender, syllable, wordItem]);
 
   const drawCrayonSegment = (
     from: { x: number; y: number },
@@ -584,6 +591,58 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
         >
           {isDone ? <RotateCcw size={24} /> : <Eraser size={24} />}
         </button>
+
+        {isDone && (
+          <div className="completion-banner" role="status" aria-live="polite">
+            <button
+              type="button"
+              className="completion-word-btn"
+              onClick={() => {
+                playPop(620);
+                const speech = wordItem
+                  ? `${syllable}! ${wordItem.word}!`
+                  : `${syllable}! 잘했어!`;
+                speakKorean(speech, 0.84);
+              }}
+              aria-label={
+                wordItem
+                  ? `${wordItem.word} 소리 다시 듣기`
+                  : `${syllable} 칭찬 소리 다시 듣기`
+              }
+            >
+              <span className="completion-emoji" aria-hidden="true">
+                {wordItem ? wordItem.emoji : '🌟'}
+              </span>
+              <span className="completion-word-text">
+                {wordItem ? (
+                  <>
+                    <strong className="completion-word-lead">{wordItem.word.slice(0, 1)}</strong>
+                    {wordItem.word.slice(1)}
+                  </>
+                ) : (
+                  <>
+                    <strong className="completion-word-lead">{syllable}</strong> 잘했어!
+                  </>
+                )}
+              </span>
+            </button>
+
+            {onNextSyllable && (
+              <button
+                type="button"
+                className="next-syllable-btn"
+                onClick={() => {
+                  playPop(700);
+                  onNextSyllable();
+                }}
+                aria-label="다음 글자"
+              >
+                <span>다음 글자</span>
+                <ArrowRight size={18} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="progress-row" aria-label="색칠 진행률">

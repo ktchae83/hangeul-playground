@@ -1,5 +1,5 @@
-import { useState, useCallback, useEffect, useRef } from 'react';
-import { Settings, Sparkles } from 'lucide-react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Settings, Sparkles, Star } from 'lucide-react';
 import {
   CRAYON_COLORS,
   combineHangul,
@@ -19,9 +19,11 @@ import {
 import { CombineStage } from './components/CombineStage';
 import { ColoringCanvas } from './components/ColoringCanvas';
 import { ParentSettingsModal } from './components/ParentSettingsModal';
+import { StickerBookModal } from './components/StickerBookModal';
 import './App.css';
 
 const STAGE_STORAGE_KEY = 'hangeul-playground:stage';
+const COMPLETED_STORAGE_KEY = 'hangeul-playground:completed';
 
 function readInitialStage(): LearningStageId {
   if (typeof window === 'undefined') return 1;
@@ -34,16 +36,56 @@ function readInitialStage(): LearningStageId {
   }
 }
 
+function readCompletedSyllables(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(COMPLETED_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return [...new Set(parsed.filter((item): item is string => typeof item === 'string' && item.length === 1))];
+  } catch {
+    return [];
+  }
+}
+
+function saveCompletedSyllables(syllables: string[]): void {
+  try {
+    window.localStorage.setItem(COMPLETED_STORAGE_KEY, JSON.stringify(syllables));
+  } catch {
+    // 프라이빗 브라우징 등 저장 불가 환경 무시
+  }
+}
+
 export function App() {
   const [stageId, setStageId] = useState<LearningStageId>(readInitialStage);
-  const { consonants, vowels } = getStageLetters(stageId);
+  const { stage, consonants, vowels } = getStageLetters(stageId);
 
   const [selectedConsonant, setSelectedConsonant] = useState<ConsonantItem>(() => consonants[0]);
   const [selectedVowel, setSelectedVowel] = useState<VowelItem>(() => vowels[0]);
   const [activeBrush, setActiveBrush] = useState<BrushColor>(CRAYON_COLORS[0]);
   const [justCombined, setJustCombined] = useState(false);
   const [isCompleted, setIsCompleted] = useState(false);
+  const [completedSyllables, setCompletedSyllables] = useState<string[]>(readCompletedSyllables);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [stickerBookOpen, setStickerBookOpen] = useState(false);
+
+  const completedSet = useMemo(() => new Set(completedSyllables), [completedSyllables]);
+  const stageSyllables = useMemo(
+    () =>
+      consonants.flatMap((c) =>
+        vowels.map((v) => ({
+          consonant: c,
+          vowel: v,
+          syllable: combineHangul(c.choIndex, v.jungIndex),
+        }))
+      ),
+    [consonants, vowels]
+  );
+  const stageCompletedCount = useMemo(
+    () => stageSyllables.filter((item) => completedSet.has(item.syllable)).length,
+    [stageSyllables, completedSet]
+  );
 
   const popTimerRef = useRef<number | null>(null);
   const lastPointerDownRef = useRef(0);
@@ -129,14 +171,50 @@ export function App() {
     }
   };
 
-  const handleCanvasComplete = useCallback(() => {
-    setIsCompleted(true);
-    triggerPopAnimation();
-  }, [triggerPopAnimation]);
+  const handleCanvasComplete = useCallback(
+    (syllable: string) => {
+      setIsCompleted(true);
+      triggerPopAnimation();
+      setCompletedSyllables((prev) => {
+        if (prev.includes(syllable)) return prev;
+        const next = [...prev, syllable];
+        saveCompletedSyllables(next);
+        return next;
+      });
+    },
+    [triggerPopAnimation]
+  );
 
   const handleCanvasReset = useCallback(() => {
     setIsCompleted(false);
   }, []);
+
+  const handleSelectSyllable = useCallback(
+    (c: ConsonantItem, v: VowelItem) => {
+      setSelectedConsonant(c);
+      setSelectedVowel(v);
+      triggerCombineFeedback(c, v);
+    },
+    [triggerCombineFeedback]
+  );
+
+  const handleNextSyllable = useCallback(() => {
+    if (stageSyllables.length === 0) return;
+    const currentIndex = stageSyllables.findIndex((item) => item.syllable === currentSyllable);
+    const startIndex = currentIndex >= 0 ? currentIndex : 0;
+
+    // 현재 단계에서 아직 완성하지 않은 다음 글자를 우선 추천
+    let nextTarget = stageSyllables[(startIndex + 1) % stageSyllables.length];
+    for (let offset = 1; offset <= stageSyllables.length; offset++) {
+      const candidate = stageSyllables[(startIndex + offset) % stageSyllables.length];
+      if (!completedSet.has(candidate.syllable)) {
+        nextTarget = candidate;
+        break;
+      }
+    }
+
+    handleSelectSyllable(nextTarget.consonant, nextTarget.vowel);
+  }, [stageSyllables, currentSyllable, completedSet, handleSelectSyllable]);
 
   return (
     <div className="app-shell">
@@ -148,15 +226,33 @@ export function App() {
           <h1>한글 놀이터</h1>
         </div>
 
-        <button
-          type="button"
-          className="settings-trigger"
-          onClick={() => setSettingsOpen(true)}
-          aria-label="어른 설정"
-          title="어른 설정"
-        >
-          <Settings size={20} />
-        </button>
+        <div className="top-actions">
+          <button
+            type="button"
+            className="sticker-trigger"
+            onClick={() => {
+              playPop(600);
+              setStickerBookOpen(true);
+            }}
+            aria-label="글자 도감"
+            title="글자 도감"
+          >
+            <Star size={18} fill="#FFCA3A" color="#F59E0B" />
+            <span className="sticker-count">
+              {stageCompletedCount}/{stageSyllables.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="settings-trigger"
+            onClick={() => setSettingsOpen(true)}
+            aria-label="어른 설정"
+            title="어른 설정"
+          >
+            <Settings size={20} />
+          </button>
+        </div>
       </header>
 
       <main className="playground-board" data-stage={stageId}>
@@ -233,6 +329,7 @@ export function App() {
             activeBrush={activeBrush}
             onComplete={handleCanvasComplete}
             onReset={handleCanvasReset}
+            onNextSyllable={handleNextSyllable}
           />
         </section>
 
@@ -274,6 +371,17 @@ export function App() {
         stageId={stageId}
         onSelectStage={handleChangeStage}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <StickerBookModal
+        isOpen={stickerBookOpen}
+        stage={stage}
+        consonants={consonants}
+        vowels={vowels}
+        completedSyllables={completedSet}
+        currentSyllable={currentSyllable}
+        onSelectSyllable={handleSelectSyllable}
+        onClose={() => setStickerBookOpen(false)}
       />
     </div>
   );

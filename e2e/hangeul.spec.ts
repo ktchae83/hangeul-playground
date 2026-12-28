@@ -23,6 +23,22 @@ async function scrubCenterCanvas(page: Page) {
   }
 }
 
+async function fillWholeCanvas(page: Page) {
+  const canvas = page.locator('.drawing-canvas');
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('Drawing canvas bounding box not found');
+
+  for (let yRatio = 0.14; yRatio <= 0.88; yRatio += 0.06) {
+    const startX = box.x + box.width * 0.12;
+    const endX = box.x + box.width * 0.88;
+    const y = box.y + box.height * yRatio;
+    await page.mouse.move(startX, y);
+    await page.mouse.down();
+    await page.mouse.move(endX, y, { steps: 8 });
+    await page.mouse.up();
+  }
+}
+
 test.describe('한글 놀이터 E2E', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto('./');
@@ -116,5 +132,42 @@ test.describe('한글 놀이터 E2E', () => {
 
     await expect(page.locator('.playground-board')).toHaveAttribute('data-stage', '1');
     await expect(page.locator('.result-char')).toHaveText('가');
+  });
+
+  test('글자 색칠을 완료하면 대표 낱말 축하 카드, 다음 글자 이동, 글자 도감 저장이 동작한다', async ({
+    page,
+  }) => {
+    const stickerBtn = page.getByRole('button', { name: '글자 도감' });
+    await expect(stickerBtn).toContainText('0/20');
+
+    await fillWholeCanvas(page);
+
+    const banner = page.locator('.completion-banner');
+    await expect(banner).toBeVisible({ timeout: 5_000 });
+    await expect(banner).toContainText('가방');
+    await expect(stickerBtn).toContainText('1/20');
+
+    // 다음 글자 버튼으로 미완료 다음 글자(거)로 자동 이동
+    await page.getByRole('button', { name: '다음 글자' }).click();
+    await expect(page.locator('.result-char')).toHaveText('거');
+    await expect(banner).toBeHidden();
+    await expect.poll(() => readProgressPercent(page), { timeout: 5_000 }).toBe(0);
+
+    // 글자 도감 모달에서 완성 글자 확인 및 다른 글자로 바로 이동
+    await stickerBtn.click();
+    const stickerDialog = page.getByRole('dialog', { name: '글자 도감' });
+    await expect(stickerDialog).toBeVisible();
+    await expect(stickerDialog).toContainText('1 / 20 글자 완성');
+    await expect(
+      stickerDialog.locator('.sticker-card.is-collected', { hasText: '가' })
+    ).toBeVisible();
+
+    await stickerDialog.locator('.sticker-card', { hasText: '모' }).click();
+    await expect(stickerDialog).toBeHidden();
+    await expect(page.locator('.result-char')).toHaveText('모');
+
+    // 새로고침 후에도 완성 스티커 기록이 유지된다
+    await page.reload();
+    await expect(page.getByRole('button', { name: '글자 도감' })).toContainText('1/20');
   });
 });
