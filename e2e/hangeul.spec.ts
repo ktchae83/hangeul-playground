@@ -206,8 +206,8 @@ test.describe('한글 놀이터 E2E', () => {
     const box = await canvas.boundingBox();
     if (!box) throw new Error('Drawing canvas bounding box not found');
 
-    // 상단~중단(14%~66%)만 칠해 진행률 65% 이상 + 하단 미완료 상태 유도
-    for (let yRatio = 0.14; yRatio <= 0.66; yRatio += 0.06) {
+    // 상단부터 한 줄씩 칠하다 진행률이 65% 이상이 되면 멈춰 덜 칠한 획 힌트 조건 유도
+    for (let yRatio = 0.14; yRatio <= 0.6; yRatio += 0.06) {
       const startX = box.x + box.width * 0.12;
       const endX = box.x + box.width * 0.88;
       const y = box.y + box.height * yRatio;
@@ -215,6 +215,9 @@ test.describe('한글 놀이터 E2E', () => {
       await page.mouse.down();
       await page.mouse.move(endX, y, { steps: 8 });
       await page.mouse.up();
+      if ((await readProgressPercent(page)) >= 65) {
+        break;
+      }
     }
 
     const pct = await readProgressPercent(page);

@@ -45,10 +45,10 @@ const MAX_PIXEL_RATIO = 2;
 // 획 중심부(코어) 기반 완료 판정 파라미터
 const SAMPLE_STEP = 4;
 const GRID_SIZE = CANVAS_SIZE / SAMPLE_STEP; // 110 x 110 샘플 그리드
-const CORE_EROSION_STEPS = 3; // 외곽 12px(3*4px) 테두리를 제외해 획 중심선 기준으로 자연스럽게 판정
-const CELL_GRID_SIZE = 7; // 28px x 28px 체크포인트 셀
-const MIN_CORE_CELL_SAMPLES = 4;
-const CELL_PAINT_RATIO = 0.35; // 각 획 구간 코어가 35% 이상 칠해지면 통과 (빠뜨린 획은 0%로 확실히 차단)
+const CORE_EROSION_STEPS = 4; // 외곽 16px(4*4px) 테두리를 제외해 획 중심선 기준으로 여유롭게 판정
+const CELL_GRID_SIZE = 12; // 48px x 48px 체크포인트 셀 (작은 모서리 미색칠로 막히지 않도록 완화)
+const MIN_CORE_CELL_SAMPLES = 8;
+const CELL_PAINT_RATIO = 0.15; // 각 큰 획 구간 코어가 15% 이상 칠해지면 통과 (아예 빠뜨린 획만 차단)
 const CORE_COMPLETE_THRESHOLD = 80; // 전체 획 코어 면적도 80% 이상 채워져야 완료
 const HINT_PROGRESS_THRESHOLD = 65; // 진행률 65% 이상에서 멈추면 덜 칠한 획 힌트 표시
 const HINT_IDLE_DELAY_MS = 2200;
@@ -506,8 +506,8 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
 
     const dist = Math.hypot(to.x - from.x, to.y - from.y);
     const steps = Math.max(1, Math.ceil(dist / 4));
-    // Jua 글꼴 획 폭에 맞춰 한 번의 자연스러운 획으로 중심부를 채우면서 옆 획 번짐은 억제
-    const baseRadius = 20 + Math.min(1, Math.max(0.2, pressure)) * 8;
+    // 유아가 획을 쓱 긋기만 해도 시원하게 채워지도록 넉넉한 크레파스 굵기 적용 (글자 밖은 마스크로 클리핑)
+    const baseRadius = 28 + Math.min(1, Math.max(0.2, pressure)) * 10;
 
     const pad = baseRadius + 4;
     const minX = Math.max(0, Math.floor(Math.min(from.x, to.x) - pad));
