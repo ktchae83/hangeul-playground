@@ -148,7 +148,7 @@ function analyzeGlyphCoverage(maskPixels: Uint8ClampedArray | null): {
     return { coreSampleOffsets: [], coverageCells: [] };
   }
 
-  // 기본 12px 침식으로 획 중심선 코어 추출, 폰트가 얇은 폴백 환경이면 단계적으로 반경 축소
+  // 기본 16px 침식으로 획 중심선 코어 추출, 폰트가 얇은 폴백 환경이면 단계적으로 반경 축소
   let coreGrid: Uint8Array = maskGrid;
   for (let radius = CORE_EROSION_STEPS; radius >= 0; radius--) {
     const result = buildErodedCoreGrid(maskGrid, radius);
@@ -412,7 +412,7 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
       }
     }
 
-    // 2. 모든 획 구간(28px 코어 셀)별 통과 여부 검사 + 가장 덜 칠한 셀 위치 추출
+    // 2. 모든 획 구간(48px 코어 셀)별 통과 여부 검사 + 가장 덜 칠한 셀 위치 추출
     let coveredCells = 0;
     let lowestRatio = Number.POSITIVE_INFINITY;
     let nextHintPoint: { x: number; y: number } | null = null;

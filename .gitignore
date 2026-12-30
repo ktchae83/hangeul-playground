@@ -29,5 +29,6 @@ playwright-report/
 blob-report/
 playwright/.cache/
 
-# Local agent guide (absolute local paths)
+# Local agent guide & temporary plan (never commit)
 GEMINI.md
+plan.md

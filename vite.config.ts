@@ -7,14 +7,28 @@ import { defineConfig, type Plugin } from 'vite';
 
 function koreanTtsPlugin(): Plugin {
   const cacheDir = '/tmp/hangeul-tts-cache';
-  fs.mkdirSync(cacheDir, { recursive: true });
+  fs.mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
 
   return {
     name: 'korean-tts-middleware',
     configureServer(server) {
       server.middlewares.use('/api/tts', (req, res) => {
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          res.statusCode = 405;
+          res.setHeader('Allow', 'GET, HEAD');
+          res.end('Method Not Allowed');
+          return;
+        }
+
         const url = new URL(req.url || '/', 'http://localhost');
-        const text = (url.searchParams.get('text') || '').trim().slice(0, 60);
+        const text = [...(url.searchParams.get('text') || '')]
+          .filter((ch) => {
+            const code = ch.charCodeAt(0);
+            return code >= 0x20 && code !== 0x7f;
+          })
+          .join('')
+          .trim()
+          .slice(0, 60);
         if (!text) {
           res.statusCode = 400;
           res.end('Missing text');
@@ -53,6 +67,7 @@ function koreanTtsPlugin(): Plugin {
             '--data-format=LEI16@22050',
             '-o',
             wavPath,
+            '--',
             text,
           ],
           (err) => {

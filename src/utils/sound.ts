@@ -181,10 +181,6 @@ export function setSfxEnabled(enabled: boolean): void {
   sfxEnabled = enabled;
 }
 
-export function isSfxEnabled(): boolean {
-  return sfxEnabled;
-}
-
 export function playHtmlAudioChime(): void {
   playNotes([{ freq: 660, delay: 0, duration: 0.2, volume: 0.45 }], true);
 }
