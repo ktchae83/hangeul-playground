@@ -1,6 +1,7 @@
-import React, { useRef } from 'react';
+import type React from 'react';
 import { Volume2 } from 'lucide-react';
 import type { ConsonantItem, VowelItem } from '../data/hangeul';
+import { useImmediateTap } from '../hooks/useImmediateTap';
 
 interface CombineStageProps {
   consonant: ConsonantItem;
@@ -23,21 +24,7 @@ export const CombineStage: React.FC<CombineStageProps> = ({
   onTapVowel,
   onReplaySound,
 }) => {
-  const lastPointerDownRef = useRef(0);
-
-  const runPointerTap = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    handler: () => void
-  ) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    lastPointerDownRef.current = Date.now();
-    handler();
-  };
-
-  const runClickFallback = (handler: () => void) => {
-    if (Date.now() - lastPointerDownRef.current < 500) return;
-    handler();
-  };
+  const { runPointerTap, runClickFallback } = useImmediateTap();
 
   return (
     <div className="combine-stage" aria-label="글자 합체">

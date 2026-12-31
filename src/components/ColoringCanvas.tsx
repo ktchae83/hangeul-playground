@@ -388,6 +388,27 @@ const ColoringCanvasSurface: React.FC<SurfaceProps> = ({
     };
   }, [syllable, vowelPlacement, renderDisplay, clearHintTimer]);
 
+  // 포커스 이탈·백그라운드 전환 시 고아(ghost) 포인터가 남아 드로잉이 잠기지 않도록 초기화
+  useEffect(() => {
+    const resetDrawingPointer = () => {
+      isDrawingRef.current = false;
+      activePointerIdRef.current = null;
+      activePointerTypeRef.current = null;
+      lastPointRef.current = null;
+    };
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        resetDrawingPointer();
+      }
+    };
+    window.addEventListener('blur', resetDrawingPointer);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('blur', resetDrawingPointer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
   const computeCoverage = useCallback((): {
     corePct: number;
     coveredCells: number;

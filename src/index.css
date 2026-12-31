@@ -47,3 +47,10 @@ button {
   appearance: none;
   touch-action: manipulation;
 }
+
+/* 브라우저 뷰포트 자체가 확대된 경우 축소 복귀 제스처 허용 */
+html[data-browser-zoomed='true'],
+html[data-browser-zoomed='true'] body,
+html[data-browser-zoomed='true'] .drawing-canvas {
+  touch-action: manipulation;
+}

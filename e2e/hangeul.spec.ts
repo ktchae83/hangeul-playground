@@ -226,4 +226,75 @@ test.describe('한글 놀이터 E2E', () => {
 
     await expect(page.locator('.stroke-hint-pulse')).toBeVisible({ timeout: 5_000 });
   });
+
+  test('브라우저 전체 확대(ctrl+wheel/dblclick)를 차단하고 비정상 확대 시 축소 탈출구를 연다', async ({
+    page,
+  }) => {
+    const result = await page.evaluate(() => {
+      const wheelZoomIn = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        deltaY: -100,
+      });
+      window.dispatchEvent(wheelZoomIn);
+
+      const dblEvt = new MouseEvent('dblclick', { bubbles: true, cancelable: true });
+      document.body.dispatchEvent(dblEvt);
+
+      const vv = window.visualViewport;
+      if (!vv) {
+        return {
+          wheelBlocked: wheelZoomIn.defaultPrevented,
+          dblBlocked: dblEvt.defaultPrevented,
+          escapeOpened: true,
+          zoomOutAllowed: true,
+        };
+      }
+
+      const originalDescriptor = Object.getOwnPropertyDescriptor(
+        Object.getPrototypeOf(vv),
+        'scale'
+      );
+      let mockedScale = 1.5;
+      Object.defineProperty(vv, 'scale', {
+        configurable: true,
+        get: () => mockedScale,
+      });
+
+      try {
+        vv.dispatchEvent(new Event('resize'));
+        const escapeOpened = document.documentElement.dataset.browserZoomed === 'true';
+        const wheelZoomOut = new WheelEvent('wheel', {
+          bubbles: true,
+          cancelable: true,
+          ctrlKey: true,
+          deltaY: 80,
+        });
+        window.dispatchEvent(wheelZoomOut);
+        mockedScale = 1.0;
+        vv.dispatchEvent(new Event('resize'));
+        return {
+          wheelBlocked: wheelZoomIn.defaultPrevented,
+          dblBlocked: dblEvt.defaultPrevented,
+          escapeOpened,
+          zoomOutAllowed: !wheelZoomOut.defaultPrevented,
+        };
+      } finally {
+        if (originalDescriptor) {
+          Object.defineProperty(vv, 'scale', originalDescriptor);
+        } else {
+          delete (vv as unknown as Record<string, unknown>).scale;
+        }
+        vv.dispatchEvent(new Event('resize'));
+      }
+    });
+
+    expect(result).toEqual({
+      wheelBlocked: true,
+      dblBlocked: true,
+      escapeOpened: true,
+      zoomOutAllowed: true,
+    });
+  });
 });

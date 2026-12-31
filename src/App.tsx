@@ -22,6 +22,8 @@ import { CombineStage } from './components/CombineStage';
 import { ColoringCanvas } from './components/ColoringCanvas';
 import { ParentSettingsModal } from './components/ParentSettingsModal';
 import { StickerBookModal } from './components/StickerBookModal';
+import { useImmediateTap } from './hooks/useImmediateTap';
+import { usePreventBrowserZoomTrap } from './hooks/usePreventBrowserZoomTrap';
 import './App.css';
 
 const STAGE_STORAGE_KEY = 'hangeul-playground:stage';
@@ -124,22 +126,8 @@ export function App() {
   );
 
   const popTimerRef = useRef<number | null>(null);
-  const lastPointerDownRef = useRef(0);
-
-  // 짧게 톡 누르고 떼거나 손가락이 미세하게 움직여도 즉시 선택되도록 pointerdown에서 처리 (키보드/스크린리더는 click 유지)
-  const runPointerTap = (
-    e: React.PointerEvent<HTMLButtonElement>,
-    handler: () => void
-  ) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
-    lastPointerDownRef.current = Date.now();
-    handler();
-  };
-
-  const runClickFallback = (handler: () => void) => {
-    if (Date.now() - lastPointerDownRef.current < 500) return;
-    handler();
-  };
+  const { runPointerTap, runClickFallback } = useImmediateTap();
+  usePreventBrowserZoomTrap();
 
   useEffect(() => {
     return () => {
