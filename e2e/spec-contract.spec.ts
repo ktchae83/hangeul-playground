@@ -170,6 +170,31 @@ test.describe('spec.md 불변 계약 검증', () => {
     expect(viteConfig).toContain('mode: 0o700');
   });
 
+  test('기술 스택(React·TS·Vite·Oxlint)이 spec.md 1절 및 package.json과 일치한다', () => {
+    const pkg = JSON.parse(readText('package.json')) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+      scripts: Record<string, string>;
+    };
+    const [, reactMajor, tsMajor, viteMajor] = mustMatch(
+      SPEC,
+      /React (\d+), TypeScript (\d+), Vite (\d+), Oxlint/,
+      '기술 스택 버전'
+    );
+    const majorOf = (range: string | undefined, name: string): string => {
+      if (!range) throw new Error(`package.json에서 ${name} 의존성을 찾지 못했습니다.`);
+      const m = range.match(/(\d+)/);
+      if (!m) throw new Error(`${name} 버전 파싱 실패: ${range}`);
+      return m[1];
+    };
+
+    expect(majorOf(pkg.dependencies.react, 'react')).toBe(reactMajor);
+    expect(majorOf(pkg.devDependencies.typescript, 'typescript')).toBe(tsMajor);
+    expect(majorOf(pkg.devDependencies.vite, 'vite')).toBe(viteMajor);
+    expect(pkg.devDependencies.oxlint, 'oxlint devDependency 누락').toBeTruthy();
+    expect(pkg.scripts.lint).toContain('oxlint');
+  });
+
   test('품질 게이트 명령어와 핵심 모듈 구조가 spec.md 2·4절 및 CI와 일치한다', () => {
     const deployWorkflow = readText('.github/workflows/deploy.yml');
     const pkg = JSON.parse(readText('package.json')) as { scripts: Record<string, string> };
