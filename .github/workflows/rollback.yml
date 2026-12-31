@@ -1,0 +1,58 @@
+name: Emergency Rollback GitHub Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '롤백할 커밋 SHA 또는 태그 (기본값: HEAD~1 직전 커밋)'
+        required: false
+        default: 'HEAD~1'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-rollback:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Checkout rollback target revision
+        env:
+          TARGET_REF: ${{ inputs.target_ref || 'HEAD~1' }}
+        run: |
+          git checkout --detach "${TARGET_REF}"
+          echo "[rollback] 복원 대상 커밋: $(git log -1 --format='%h %s')"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Verify rollback dist bundle if smoke script exists
+        run: |
+          if [ -f scripts/smoke-dist.mjs ]; then
+            npx playwright install --with-deps chromium
+            node scripts/smoke-dist.mjs
+          fi
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy-rollback:
+    needs: build-rollback
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy rolled-back version to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
