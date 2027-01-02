@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # spec.md 및 CI·가드 파이프라인 변경 가드 (로컬 commit-msg 훅)
 # 활성화: git config core.hooksPath .githooks  (npm 프로젝트는 npm install 시 자동 설정)
-# - 기존 spec.md 수정·삭제·이름변경: 커밋 메시지에 [spec-approved] 필수
-# - .github/workflows/* 추가·수정·삭제·이름변경 및 가드 스크립트 수정·삭제·이름변경: [ci-approved] 필수
+# - 기존 spec.md 수정·삭제·이름변경·타입변경: 커밋 메시지에 [spec-approved] 필수
+# - .github/workflows/* 추가·수정·삭제·이름변경·타입변경 및 가드 스크립트 수정·삭제·이름변경·타입변경: [ci-approved] 필수
 set -euo pipefail
 
 MSG_FILE="$1"
 
-if git diff --cached --name-only --diff-filter=MDR | grep -qx "spec.md"; then
+if git diff --cached --no-renames --name-only --diff-filter=MDRT | grep -qx "spec.md"; then
   if ! grep -qF "[spec-approved]" "${MSG_FILE}"; then
     echo "[spec-guard] ERROR: spec.md 수정 커밋이 차단되었습니다." >&2
     echo "[spec-guard] 사용자의 명시적 요청이 있는 경우에만 커밋 메시지에 [spec-approved]를 포함하세요." >&2
@@ -16,10 +16,10 @@ if git diff --cached --name-only --diff-filter=MDR | grep -qx "spec.md"; then
 fi
 
 ci_touched=0
-if git diff --cached --name-only --diff-filter=ACMRD | grep -Eq '^\.github/workflows/'; then
+if git diff --cached --no-renames --name-only --diff-filter=ACMRDT | grep -Eq '^\.github/workflows/'; then
   ci_touched=1
 fi
-if git diff --cached --name-only --diff-filter=MDR | grep -Eq '^(scripts/spec-guard\.sh|\.githooks/commit-msg)$'; then
+if git diff --cached --no-renames --name-only --diff-filter=MDRT | grep -Eq '^(scripts/spec-guard\.sh|\.githooks/commit-msg)$'; then
   ci_touched=1
 fi
 
