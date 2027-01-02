@@ -81,6 +81,8 @@ jobs:
           path: target-dist
       - name: Checkout private holdout suite
         if: steps.check_token.outputs.enabled == 'true'
+        env:
+          GIT_DEFAULT_HASH: sha256
         uses: actions/checkout@v4
         with:
           repository: ktchae83/sw-factory-holdouts
